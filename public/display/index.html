@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#16142a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Écran de la maison</title>
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/display/manifest.webmanifest">
+  <link rel="stylesheet" href="/display/display.css">
+</head>
+<body class="t-evening">
+  <div id="app">
+    <header class="top">
+      <div class="title-block">
+        <div id="title" class="title">Notre maison</div>
+        <div id="date" class="date"></div>
+        <div id="holiday" class="holiday"></div>
+      </div>
+      <div id="weather" class="weather"></div>
+      <div id="clock" class="clock" title="Plein écran">--:--</div>
+    </header>
+
+    <div id="allday" class="allday"></div>
+    <div id="health" class="health-strip"></div>
+    <div id="meals" class="meals-strip"></div>
+
+    <main class="main">
+      <section class="now-col">
+        <div id="now-label" class="label">Maintenant</div>
+        <div id="now" class="now"></div>
+      </section>
+      <section class="next-col">
+        <div id="next-label" class="label">Ensuite</div>
+        <div id="next" class="next"></div>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <div id="tasks" class="tasks"></div>
+      <div id="message" class="message"></div>
+    </footer>
+  </div>
+
+  <div id="night" class="night">
+    <div id="night-clock" class="night-clock">--:--</div>
+    <div class="night-text">Bonne nuit <span class="moon">🌙</span></div>
+    <div id="night-next" class="night-next"></div>
+  </div>
+
+  <div id="offline" class="offline">⚠️ Connexion perdue — nouvelle tentative…</div>
+  <script src="/display/display.js"></script>
+</body>
+</html>

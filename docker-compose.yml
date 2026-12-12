@@ -1,0 +1,13 @@
+services:
+  famille:
+    build: .
+    image: famille-organisation:latest
+    container_name: famille
+    restart: unless-stopped
+    ports:
+      - "18437:3000"            # port hôte « aléatoire » : à changer si déjà pris
+    env_file: .env
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - ./data:/app/data        # base SQLite + clés de notification

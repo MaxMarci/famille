@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16142a">
+  <title>Écran de la maison</title>
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="manifest" href="/display/manifest.webmanifest">
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body {
+      font-family: "Nunito", "Segoe UI", Roboto, Arial, sans-serif; color: #ebe8ff; background: #211a3a;
+      display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center;
+    }
+    form { text-align: center; width: 340px; max-width: 90%; }
+    .e { font-size: 64px; }
+    h1 { font-size: 26px; margin: 8px 0 22px; }
+    input {
+      width: 100%; box-sizing: border-box; font-size: 24px; padding: 14px 16px; border-radius: 14px; border: 2px solid #4a4373;
+      background: #15112a; color: #fff; text-align: center; letter-spacing: .2em;
+    }
+    button { margin-top: 14px; width: 100%; font-size: 20px; font-weight: 800; padding: 14px; border: 0; border-radius: 14px; background: #a497ff; color: #1b1534; }
+    .err { color: #ff9fb1; min-height: 24px; margin-top: 12px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <form id="f">
+    <div class="e">🏡</div>
+    <h1>Écran de la maison</h1>
+    <input id="p" type="password" placeholder="Mot de passe" autocomplete="current-password" autofocus>
+    <button type="submit">Ouvrir</button>
+    <div class="err" id="err"></div>
+  </form>
+  <script>
+    document.getElementById('f').onsubmit = function (e) {
+      e.preventDefault();
+      var r = new XMLHttpRequest();
+      r.open('POST', '/display/login', true);
+      r.setRequestHeader('Content-Type', 'application/json');
+      r.onreadystatechange = function () {
+        if (r.readyState !== 4) return;
+        if (r.status === 200) { location.reload(); return; }
+        var msg = 'Erreur';
+        try { msg = JSON.parse(r.responseText).error; } catch (x) {}
+        document.getElementById('err').textContent = msg;
+      };
+      r.send(JSON.stringify({ password: document.getElementById('p').value }));
+    };
+  </script>
+</body>
+</html>

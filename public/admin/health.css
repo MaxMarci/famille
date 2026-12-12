@@ -168,6 +168,10 @@ input[type=range].trange { width: 100%; accent-color: var(--accent); height: 30p
 .ck-done { background: color-mix(in srgb, var(--ok) 14%, var(--bg3)); }
 .cal-d .ck { position: absolute; top: 4px; left: 6px; width: 5px; height: 5px; border-radius: 50%; background: #16a34a; }
 .cal-legend .lg.ck { background: #16a34a; width: 8px; height: 8px; }
+.cal-d .ds { position: absolute; top: 4px; right: 6px; width: 6px; height: 6px; border-radius: 2px; background: #f59e0b; transform: rotate(45deg); }
+.cal-legend .lg.ds { background: #f59e0b; width: 7px; height: 7px; border-radius: 2px; transform: rotate(45deg); }
+.ds-lbl { margin: 10px 0 4px; }
+.ds-row { display: grid; grid-template-columns: 4.2em 2.6em 1fr; gap: 8px; align-items: baseline; width: 100%; padding: 8px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); text-align: left; cursor: pointer; }
 .cal-legend .lg.avg { border-radius: 2px; height: 4px; width: 16px; vertical-align: 2px; background: var(--mc, #e11d48); }
 .ck-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .ck-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border-radius: 12px; border: 0;

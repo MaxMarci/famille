@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS cycle_checkins (
   if (!cols.includes('checkin_time')) db.exec("ALTER TABLE cycle_profiles ADD COLUMN checkin_time TEXT NOT NULL DEFAULT '20:45'");
   if (!cols.includes('checkin_snooze')) db.exec('ALTER TABLE cycle_profiles ADD COLUMN checkin_snooze TEXT');
 }
+{ // migrations : pertes hors règles (bilan quotidien)
+  const cols = db.prepare('PRAGMA table_info(cycle_checkins)').all().map((c) => c.name);
+  if (!cols.includes('disch')) db.exec('ALTER TABLE cycle_checkins ADD COLUMN disch INTEGER'); // 0 non · 1 oui · NULL non renseigné
+  if (!cols.includes('disch_type')) db.exec('ALTER TABLE cycle_checkins ADD COLUMN disch_type TEXT');
+  if (!cols.includes('disch_amount')) db.exec('ALTER TABLE cycle_checkins ADD COLUMN disch_amount INTEGER');
+  if (!cols.includes('disch_signs')) db.exec("ALTER TABLE cycle_checkins ADD COLUMN disch_signs TEXT NOT NULL DEFAULT '[]'");
+}
 
 const SYMPTOMS = [
   ['crampes', '😣', 'Crampes'], ['fatigue', '😴', 'Fatigue'], ['tete', '🤕', 'Maux de tête'], ['ventre', '🎈', 'Ballonnements'],
@@ -115,6 +122,14 @@ const METRICS = [
   ['pain', '🩹', 'Douleurs', 'Aucune', 'Fortes', false],
 ];
 const METRIC_KEYS = METRICS.map((m) => m[0]);
+/** Pertes hors règles : elles ne comptent jamais dans le calcul du cycle. */
+const DISCHARGE_TYPES = [
+  ['blanches', '⚪', 'Blanches / crémeuses'], ['claires', '💧', 'Claires et étirables'], ['brunes', '🟤', 'Brunâtres'],
+  ['saignement', '🩸', 'Petits saignements'], ['jaunes', '🟡', 'Jaunâtres / verdâtres'], ['autre', '❔', 'Autre'],
+];
+const DISCHARGE_AMOUNTS = [[1, 'Légères'], [2, 'Moyennes'], [3, 'Abondantes']];
+const DISCHARGE_SIGNS = [['odeur', '👃', 'Odeur inhabituelle'], ['demangeaisons', '🌾', 'Démangeaisons'], ['brulures', '🔥', 'Brûlures']];
+const labelOf = (list, k) => list.find((x) => x[0] === k)?.at(-1) || '';
 const FLOWS = [[0, '—', 'Pas de règles'], [1, '🩸', 'Spotting'], [2, '💧', 'Léger'], [3, '💧💧', 'Moyen'], [4, '💧💧💧', 'Abondant']];
 
 // ---------------------------------------------------------------- utilitaires
@@ -342,7 +357,8 @@ function cycleInfo(mid, today = toKey(new Date())) {
   // plus de règles notées alors qu'elles « auraient dû » continuer : on considère la fin (rien noté depuis 2 jours)
 
   const checkins = db.prepare('SELECT * FROM cycle_checkins WHERE member_id = ? ORDER BY date').all(mid)
-    .map(({ member_id, updated_at, ...c }) => ({ ...c, sport: c.sport == null ? null : !!c.sport }));
+    .map(({ member_id, updated_at, ...c }) => ({ ...c, sport: c.sport == null ? null : !!c.sport,
+      disch: c.disch == null ? null : !!c.disch, disch_signs: J(c.disch_signs, []) }));
   const out = {
     member_id: p.member_id, profile: profOut(p), days, checkins, periods: periods.slice(-24), cycles: cycles.slice(-24),
     avg_cycle: avgCycle, avg_period: avgPeriod, n_cycles: validCycles.length, from_history: validCycles.length > 0,
@@ -418,7 +434,7 @@ function startPeriod(mid, date, by) {
 }
 
 /** Bilan du jour : notes 1–5 (null = non renseigné). Les symptômes, s'ils sont fournis, vont dans le jour du cycle. */
-function checkinFields(b) {
+function checkinFields(b, cur) {
   const f = {};
   for (const k of METRIC_KEYS) {
     const v = b[k];
@@ -429,15 +445,34 @@ function checkinFields(b) {
   }
   f.sport = b.sport == null ? null : b.sport ? 1 : 0;
   f.note = str(b.note, 500);
-  if (METRIC_KEYS.every((k) => f[k] == null) && f.sport == null && !f.note) bad('Bilan vide');
+  Object.assign(f, dischargeFields(b, cur));
+  if (METRIC_KEYS.every((k) => f[k] == null) && f.sport == null && f.disch == null && !f.note) bad('Bilan vide');
   return f;
 }
+/** Champ absent (ancienne version de l'appli en cache) : on garde ce qui était noté. */
+function dischargeFields(b, cur) {
+  if (b.disch === undefined) {
+    return { disch: cur?.disch ?? null, disch_type: cur?.disch_type ?? null, disch_amount: cur?.disch_amount ?? null,
+      disch_signs: cur?.disch_signs ?? '[]' };
+  }
+  const disch = b.disch == null ? null : b.disch ? 1 : 0;
+  if (!disch) return { disch, disch_type: null, disch_amount: null, disch_signs: '[]' };
+  const amount = Number(b.disch_amount);
+  const signs = Array.isArray(b.disch_signs) ? b.disch_signs : [];
+  return {
+    disch,
+    disch_type: DISCHARGE_TYPES.some((x) => x[0] === b.disch_type) ? b.disch_type : null,
+    disch_amount: DISCHARGE_AMOUNTS.some((x) => x[0] === amount) ? amount : null,
+    disch_signs: JSON.stringify(DISCHARGE_SIGNS.map((x) => x[0]).filter((k) => signs.includes(k))),
+  };
+}
 function saveCheckin(mid, date, b, by) {
-  const f = checkinFields(b);
-  db.prepare(`INSERT INTO cycle_checkins (member_id, date, energy, mood, food, sleep, stress, pain, sport, note, by, updated_at)
-    VALUES (@mid,@date,@energy,@mood,@food,@sleep,@stress,@pain,@sport,@note,@by,@at)
+  const f = checkinFields(b, db.prepare('SELECT * FROM cycle_checkins WHERE member_id = ? AND date = ?').get(mid, date));
+  db.prepare(`INSERT INTO cycle_checkins (member_id, date, energy, mood, food, sleep, stress, pain, sport, note, by, updated_at, disch, disch_type, disch_amount, disch_signs)
+    VALUES (@mid,@date,@energy,@mood,@food,@sleep,@stress,@pain,@sport,@note,@by,@at,@disch,@disch_type,@disch_amount,@disch_signs)
     ON CONFLICT(member_id, date) DO UPDATE SET energy=excluded.energy, mood=excluded.mood, food=excluded.food, sleep=excluded.sleep,
-      stress=excluded.stress, pain=excluded.pain, sport=excluded.sport, note=excluded.note, by=excluded.by, updated_at=excluded.updated_at`)
+      stress=excluded.stress, pain=excluded.pain, sport=excluded.sport, note=excluded.note, by=excluded.by, updated_at=excluded.updated_at,
+      disch=excluded.disch, disch_type=excluded.disch_type, disch_amount=excluded.disch_amount, disch_signs=excluded.disch_signs`)
     .run({ ...f, mid, date, by: by || null, at: nowIso() });
   if (Array.isArray(b.symptoms)) {
     const cur = db.prepare('SELECT * FROM cycle_days WHERE member_id = ? AND date = ?').get(mid, date);
@@ -466,6 +501,7 @@ router.get('/state', wrap((req) => {
   return {
     today,
     symptoms: SYMPTOMS, flows: FLOWS, metrics: METRICS,
+    discharge: { types: DISCHARGE_TYPES, amounts: DISCHARGE_AMOUNTS, signs: DISCHARGE_SIGNS },
     treatments: treatments.map((t) => ({ ...trtOut(t), days_left: daysLeft(t), adherence: adherence(t, today) })),
     doses: { [today]: dosesOn(today), [addDays(today, 1)]: dosesOn(addDays(today, 1)) },
     recent: db.prepare('SELECT * FROM treatment_doses WHERE date >= ? ORDER BY date DESC, time DESC').all(addDays(today, -30)),
@@ -629,9 +665,12 @@ router.get('/cycle/:mid/export.csv', (req, res) => {
     const st = starts.filter((x) => x <= k).at(-1);
     return [k, st ? daysBetween(st, k) + 1 : '', day ? FLOWS.find((f) => f[0] === day.flow)?.[2] : '',
       ...METRIC_KEYS.map((m) => ck?.[m] ?? ''), ck?.sport == null ? '' : ck.sport ? 'oui' : 'non',
-      day ? day.symptoms.map((x) => symLabel.get(x) || x).join(', ') : '', [day?.note, ck?.note].filter(Boolean).join(' / ')];
+      day ? day.symptoms.map((x) => symLabel.get(x) || x).join(', ') : '', [day?.note, ck?.note].filter(Boolean).join(' / '),
+      ck?.disch == null ? '' : ck.disch ? 'oui' : 'non', labelOf(DISCHARGE_TYPES, ck?.disch_type), labelOf(DISCHARGE_AMOUNTS, ck?.disch_amount),
+      (ck?.disch_signs || []).map((x) => labelOf(DISCHARGE_SIGNS, x)).join(', ')];
   });
-  const head = ['date', 'jour du cycle', 'règles', ...METRICS.map((m) => `${m[2].toLowerCase()} (1-5)`), 'activité physique', 'symptômes', 'notes'];
+  const head = ['date', 'jour du cycle', 'règles', ...METRICS.map((m) => `${m[2].toLowerCase()} (1-5)`), 'activité physique', 'symptômes', 'notes',
+    'pertes hors règles', 'type de pertes', 'abondance', 'signes associés'];
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="cycle-${toKey(new Date())}.csv"`);
   res.send(`\ufeff${[head, ...rows].map((r) => r.map(q).join(';')).join('\n')}`);

@@ -156,3 +156,19 @@ test('bilan du soir : notification uniquement au téléphone de la personne, pas
     assert.equal(sent.filter((s) => s.payload.tag === `care-checkin-${m}`).length, 2);
   } finally { push.sendTo = orig; }
 });
+
+test('bilan : pertes hors règles, sans effet sur le cycle', () => {
+  const m = db.prepare("SELECT id FROM members WHERE role = 'enfant' ORDER BY position DESC, id DESC").get().id;
+  db.prepare('INSERT OR IGNORE INTO cycle_profiles (member_id) VALUES (?)').run(m);
+  care.saveCheckin(m, today, { disch: true, disch_type: 'saignement', disch_amount: 1, disch_signs: ['odeur', 'xxx'] }, 'b@x');
+  let c = care.cycleInfo(m, today);
+  assert.equal(c.periods.length, 0);
+  assert.equal(c.checkins[0].disch, true);
+  assert.deepEqual(c.checkins[0].disch_signs, ['odeur']);
+  care.saveCheckin(m, today, { energy: 3 }, 'b@x'); // ancienne appli en cache : la réponse est gardée
+  assert.equal(care.cycleInfo(m, today).checkins[0].disch_type, 'saignement');
+  care.saveCheckin(m, today, { disch: false, disch_type: 'brunes' }, 'b@x');
+  c = care.cycleInfo(m, today);
+  assert.equal(c.checkins[0].disch, false);
+  assert.equal(c.checkins[0].disch_type, null);
+});

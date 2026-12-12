@@ -1,5 +1,5 @@
 /* Service worker : cache de l'interface + notifications push */
-const VERSION = 'famille-v9';
+const VERSION = 'famille-v10';
 const SHELL = [
   '/', '/admin/app.css', '/admin/app.js', '/admin/core.js', '/admin/editors.js', '/admin/rule-editor.js', '/admin/push-client.js',
   '/admin/views/today.js', '/admin/views/planning.js', '/admin/views/tasks.js', '/admin/views/agendas.js',

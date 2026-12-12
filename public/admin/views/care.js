@@ -288,6 +288,7 @@ function cycleBlock(c) {
       ${top.length ? `<div class="small muted" style="margin-top:10px">Symptômes fréquents : ${top.map((s) => `${s[1]} ${esc(s[2].toLowerCase())}`).join(' · ')}</div>` : ''}
     </section>
     ${p.checkin || c.checkins.length ? checkinSection(c) : ''}
+    ${dischargeSection(c)}
     <section class="card stack"><h2>⚙️ Réglages</h2>
       <label class="field">Visible par<select data-cy="private" data-m="${c.member_id}">
         <option value="0" ${!p.private ? 'selected' : ''}>Les deux parents</option>
@@ -318,6 +319,7 @@ function calendarHTML(c) {
   const start = addDays(first, -((fromKey(first).getDay() + 6) % 7));
   const flowOf = new Map(c.days.map((d) => [d.date, d]));
   const ckOf = new Set((c.checkins || []).map((x) => x.date));
+  const dsOf = new Set((c.checkins || []).filter((x) => x.disch).map((x) => x.date));
   const pred = (k) => c.predicted.some((r) => !r.current && k >= r.start && k <= r.end);
   const fert = (k) => c.fertile && k >= c.fertile.start && k <= c.fertile.end;
   let h = `<div class="row cal-nav"><button class="icon-btn" data-act="cy-month" data-m="${c.member_id}" data-n="-1" aria-label="Mois précédent">◀</button>
@@ -330,10 +332,10 @@ function calendarHTML(c) {
     const d = flowOf.get(k);
     const cls = [k.slice(0, 7) !== base ? 'out' : '', k === c.today ? 'today' : '', d && d.flow ? `f${d.flow}` : '', !d?.flow && pred(k) ? 'pred' : '',
       fert(k) ? 'fert' : '', k === c.ovulation ? 'ovu' : '', k > c.today ? 'future' : ''].filter(Boolean).join(' ');
-    h += `<button class="cal-d ${cls}" data-act="cy-day" data-m="${c.member_id}" data-d="${k}">${Number(k.slice(8))}${d && (d.symptoms.length || d.note) ? '<i class="sy"></i>' : ''}${ckOf.has(k) ? '<i class="ck"></i>' : ''}</button>`;
+    h += `<button class="cal-d ${cls}" data-act="cy-day" data-m="${c.member_id}" data-d="${k}">${Number(k.slice(8))}${d && (d.symptoms.length || d.note) ? '<i class="sy"></i>' : ''}${ckOf.has(k) ? '<i class="ck"></i>' : ''}${dsOf.has(k) ? '<i class="ds"></i>' : ''}</button>`;
   }
   h += `</div><div class="cal-legend small muted"><span><i class="lg f3"></i>règles</span><span><i class="lg pred"></i>prévues</span>
-    ${c.fertile ? '<span><i class="lg fert"></i>fertilité (estim.)</span>' : ''}<span><i class="lg sy"></i>symptômes</span>${ckOf.size ? '<span><i class="lg ck"></i>bilan</span>' : ''}</div>`;
+    ${c.fertile ? '<span><i class="lg fert"></i>fertilité (estim.)</span>' : ''}<span><i class="lg sy"></i>symptômes</span>${ckOf.size ? '<span><i class="lg ck"></i>bilan</span>' : ''}${dsOf.size ? '<span><i class="lg ds"></i>pertes</span>' : ''}</div>`;
   return h;
 }
 
@@ -639,6 +641,33 @@ export function drawCheckinChart(box) {
   svg.addEventListener('pointerleave', () => { tip.innerHTML = ''; });
 }
 
+/** Jour de règles (noté, ou dans la période en cours) : la question des pertes n'est pas posée. */
+function isPeriodDay(c, k) {
+  if ((c.days.find((d) => d.date === k)?.flow || 0) >= 2 || (k === c.today && c.in_period)) return true;
+  return c.periods.some((p) => k >= p.start && k <= p.end) || c.predicted.some((p) => p.current && k >= p.start && k <= p.end && c.in_period);
+}
+
+const dischargeText = (x) => {
+  const d = C.data.discharge;
+  const type = d.types.find((t) => t[0] === x.disch_type);
+  const amount = d.amounts.find((a) => a[0] === x.disch_amount);
+  const signs = (x.disch_signs || []).map((k) => d.signs.find((s) => s[0] === k)).filter(Boolean);
+  return [type ? `${type[1]} ${type[2]}` : 'Pertes notées', amount && amount[1].toLowerCase(), ...signs.map((s) => s[2].toLowerCase())].filter(Boolean).join(' · ');
+};
+
+/** Historique des pertes hors règles, avec le jour du cycle pour repérer ce qui revient au même moment. */
+function dischargeSection(c) {
+  const list = c.checkins.filter((x) => x.disch).slice(-12).reverse();
+  if (!list.length) return '';
+  return `<section class="card"><h2 style="margin-bottom:8px">💧 Pertes hors règles</h2>
+    ${list.map((x) => {
+    const st = c.periods.filter((p) => p.start <= x.date).at(-1);
+    return `<button class="ds-row" data-act="ck-open" data-m="${c.member_id}" data-d="${x.date}"><b class="small">${esc(fmtDay(x.date, { day: 'numeric', month: 'short' }))}</b>
+        <span class="small muted">${st ? `J${dBetween(st.start, x.date) + 1}` : ''}</span><span class="small">${esc(dischargeText(x))}</span></button>`;
+  }).join('')}
+  </section>`;
+}
+
 /** Fiche « bilan du jour » : 6 notes en une touche chacune, activité physique, symptômes, note libre. */
 async function sheetCheckin(mid, date) {
   const c = C.data.cycles.find((x) => x && x.member_id === mid);
@@ -647,6 +676,25 @@ async function sheetCheckin(mid, date) {
   const cur = c.checkins.find((x) => x.date === date) || {};
   const val = Object.fromEntries(metrics().map(([k]) => [k, cur[k] ?? null]));
   let sport = cur.sport ?? null;
+  let disch = cur.disch ?? null;
+  let dType = cur.disch_type ?? null;
+  let dAmount = cur.disch_amount ?? null;
+  let dSigns = [...(cur.disch_signs || [])];
+  // hors règles seulement (ou si une réponse existe déjà pour ce jour)
+  const askDisch = disch != null || !isPeriodDay(c, date);
+  const dischargeHTML = () => {
+    const d = C.data.discharge;
+    const chip = (on, attr, label) => `<button type="button" class="chip small ${on ? 'on' : ''}" ${attr}>${label}</button>`;
+    return `<div class="ck-row"><div class="ck-lbl"><b>💧 Des pertes ${date === c.today ? 'aujourd\'hui' : 'ce jour-là'}, hors règles ?</b></div>
+        <div class="chips"><button type="button" class="chip ${disch === true ? 'on' : ''}" data-dy="1">Oui</button><button type="button" class="chip ${disch === false ? 'on' : ''}" data-dy="0">Non</button></div>
+        ${disch ? `<div class="small muted ds-lbl">Type</div>
+          <div class="chips">${d.types.map(([k, e, l]) => chip(dType === k, `data-dt="${k}"`, `${e} ${esc(l)}`)).join('')}</div>
+          <div class="small muted ds-lbl">Abondance (facultatif)</div>
+          <div class="chips">${d.amounts.map(([v, l]) => chip(dAmount === v, `data-da="${v}"`, esc(l))).join('')}</div>
+          <div class="small muted ds-lbl">Signes associés (facultatif)</div>
+          <div class="chips">${d.signs.map(([k, e, l]) => chip(dSigns.includes(k), `data-ds="${k}"`, `${e} ${esc(l)}`)).join('')}</div>
+          ${dSigns.length || dType === 'jaunes' ? '<div class="small muted ds-lbl">Si cela persiste, un avis (médecin, sage-femme ou pharmacien) est utile.</div>' : ''}` : ''}</div>`;
+  };
   let sym = [...(c.days.find((d) => d.date === date)?.symptoms || [])];
   const body = el('<div class="stack ck-form" style="gap:14px"></div>');
   const paint = () => {
@@ -657,14 +705,19 @@ async function sheetCheckin(mid, date) {
         <div class="ck-ends small muted"><span>${esc(lo)}</span><span>${esc(hi)}</span></div></div>`).join('')}
       <div class="ck-row"><div class="ck-lbl"><b>🏃 Activité physique</b></div>
         <div class="chips"><button type="button" class="chip ${sport === true ? 'on' : ''}" data-sp="1">Oui</button><button type="button" class="chip ${sport === false ? 'on' : ''}" data-sp="0">Non</button></div></div>
+      ${askDisch ? dischargeHTML() : ''}
       <details ${sym.length ? 'open' : ''}><summary class="small muted">🩺 Symptômes${sym.length ? ` (${sym.length})` : ''}</summary>
         <div class="chips" style="margin-top:8px">${C.data.symptoms.map(([k, e, l]) => `<button type="button" class="chip small ${sym.includes(k) ? 'on' : ''}" data-s="${k}">${e} ${esc(l)}</button>`).join('')}</div></details>
       <label class="field">Note<input type="text" class="ckn" maxlength="500" value="${esc(note || '')}" placeholder="Ex. grosse journée au travail, apéro, migraine…"></label>`;
   };
   paint();
   body.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-k],[data-sp],[data-s]'); if (!b) return;
-    if (b.dataset.k) { const v = Number(b.dataset.v); val[b.dataset.k] = val[b.dataset.k] === v ? null : v; }
+    const b = e.target.closest('[data-k],[data-sp],[data-s],[data-dy],[data-dt],[data-da],[data-ds]'); if (!b) return;
+    if (b.dataset.dy) { const v = b.dataset.dy === '1'; disch = disch === v ? null : v; }
+    else if (b.dataset.dt) dType = dType === b.dataset.dt ? null : b.dataset.dt;
+    else if (b.dataset.da) { const v = Number(b.dataset.da); dAmount = dAmount === v ? null : v; }
+    else if (b.dataset.ds) { const k = b.dataset.ds; dSigns = dSigns.includes(k) ? dSigns.filter((x) => x !== k) : [...dSigns, k]; }
+    else if (b.dataset.k) { const v = Number(b.dataset.v); val[b.dataset.k] = val[b.dataset.k] === v ? null : v; }
     else if (b.dataset.sp) { const v = b.dataset.sp === '1'; sport = sport === v ? null : v; }
     else { const k = b.dataset.s; sym = sym.includes(k) ? sym.filter((x) => x !== k) : [...sym, k]; }
     const open = body.querySelector('details')?.open;
@@ -678,7 +731,8 @@ async function sheetCheckin(mid, date) {
     await call('DELETE', `/cycle/${mid}/checkins/${date}`);
   } });
   actions.push({ label: 'Enregistrer', cls: 'primary', onClick: async () => {
-    await call('PUT', `/cycle/${mid}/checkins/${date}`, { ...val, sport, symptoms: sym, note: body.querySelector('.ckn').value });
+    await call('PUT', `/cycle/${mid}/checkins/${date}`, { ...val, sport, symptoms: sym, note: body.querySelector('.ckn').value,
+      ...(askDisch ? { disch, disch_type: dType, disch_amount: dAmount, disch_signs: dSigns } : {}) });
   } });
   const title = date === c.today ? '📝 Bilan du jour' : `📝 ${fmtDay(date, { weekday: 'long', day: 'numeric', month: 'long' })}`;
   const r = await modal({ title, body, actions });

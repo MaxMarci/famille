@@ -46,7 +46,8 @@ agendas Google, écran tablette pour la maison et rappels sur smartphone.
     (bouton « 🩸 Oui » dans la notification).
   - **Bilan du soir 📝** (désactivable, heure réglable dans Cycle → ⚙️ Réglages) : une notification chaque soir sur le téléphone
     de la personne propose de noter en une touche par critère son énergie, son moral, son alimentation, son sommeil, son stress
-    et ses douleurs (1 à 5), l'activité physique, les symptômes et une note. Bouton « ⏰ Dans 1 h » ; pas de rappel si c'est déjà fait.
+    et ses douleurs (1 à 5), l'activité physique, les symptômes et une note. Hors règles, il demande aussi s'il y a des pertes
+    (type, abondance et signes en option) : historique par jour du cycle, sans effet sur les prévisions. Bouton « ⏰ Dans 1 h » ; pas de rappel si c'est déjà fait.
     Graphiques : moyennes des 7 derniers jours avec tendance, courbe sur 30 j / 3 mois / 6 mois (règles en fond rose, moyenne
     glissante), tableau des moyennes **selon la phase du cycle** (règles, après, mi-cycle, avant les règles) et phrases
     « tendances » quand un écart net apparaît. Export CSV jour par jour (règles, jour du cycle, notes, symptômes).

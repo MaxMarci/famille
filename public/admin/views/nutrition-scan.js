@@ -66,7 +66,7 @@ export function scanBarcode() {
       <div class="tools">
         <input type="text" inputmode="numeric" maxlength="14" placeholder="…ou tapez les chiffres" data-code>
         <button class="btn primary" data-ok>OK</button>
-        <label class="btn">🖼️ Photo<input type="file" accept="image/*" capture="environment" hidden data-file></label>
+        <label class="btn">🖼️ Photo du code-barres<input type="file" accept="image/*" capture="environment" hidden data-file></label>
         <button class="btn" data-close>✕ Fermer</button>
       </div></div>`);
     document.body.appendChild(ui);
@@ -102,7 +102,7 @@ export function scanBarcode() {
         const detect = await makeDetector();
         const bmp = await createImageBitmap(file);
         const codes = (await detect(toCanvas(bmp, bmp.width, bmp.height, 1800))).filter(validEan);
-        if (codes.length) finish(codes[0]); else msg.textContent = 'Code illisible sur la photo : réessayez bien à plat, ou tapez les chiffres';
+        if (codes.length) finish(codes[0]); else msg.textContent = 'Aucun code-barres lu sur la photo (les plats ne sont pas reconnus) : réessayez à plat ou tapez les chiffres';
       } catch (err) { msg.textContent = err.message; }
       e.target.value = '';
     };

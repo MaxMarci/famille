@@ -2,6 +2,7 @@
 import { api, state as app, el, esc, modal, toast, confirmBox, todayKey, addDays, fromKey } from '../core.js';
 import { MEALS, mealNow, fmt, openAdd } from './nutrition-add.js';
 import { editProfile } from './nutrition-profile.js';
+import { openDish } from './nutrition-dish.js';
 
 const S = { data: null, hist: null, day: null, range: 7 };
 let VIEW = null;
@@ -76,6 +77,7 @@ function mealsCards() {
       ${list.map((e) => `<button class="nut-entry" data-entry="${e.id}"><span class="emo">${esc(e.emoji || '🍽️')}</span>
         <span class="txt"><span>${esc(e.name)}</span><span class="muted small">${e.grams ? `${fmt(e.grams)} g` : 'saisie rapide'}${e.protein != null ? ` · ${fmt(e.protein)} g prot.` : ''}</span></span>
         <b>${fmt(e.kcal)}</b></button>`).join('')}
+      ${list.filter((e) => e.food_id && e.grams).length > 1 ? `<button class="btn small ghost nut-copy" data-mkdish="${m.id}">🍲 Enregistrer comme plat</button>` : ''}
       ${list.length ? '' : `<button class="btn small ghost nut-copy" data-copy="${m.id}">⤵️ Reprendre ${S.day === todayKey() ? 'celui d\'hier' : 'la veille'}</button>`}
     </section>`;
   }).join('');
@@ -208,6 +210,14 @@ function draw() {
   view.querySelectorAll('[data-copy]').forEach((b) => {
     b.onclick = async () => {
       try { await apply(await api('POST', '/nutrition/copy', { from: addDays(S.day, -1), to: S.day, meal: b.dataset.copy })); } catch (e) { toast(e.message, true); }
+    };
+  });
+  view.querySelectorAll('[data-mkdish]').forEach((b) => {
+    b.onclick = async () => {
+      const items = d.entries.filter((e) => e.meal === b.dataset.mkdish && e.food_id && e.grams)
+        .map((e) => ({ food_id: e.food_id, name: e.name, emoji: e.emoji, grams: e.grams, kcal: (e.kcal / e.grams) * 100 }));
+      const saved = await openDish({ items });
+      if (saved) toast(`🍲 « ${saved.name} » enregistré : retrouvez-le en tapant son nom`);
     };
   });
   view.querySelectorAll('[data-water]').forEach((b) => {

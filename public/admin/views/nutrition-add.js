@@ -1,6 +1,15 @@
 // 🥗 Ajout d'un aliment : recherche, récents, favoris, code-barres, saisie rapide, création
 import { api, el, esc, modal, toast, confirmBox } from '../core.js';
 import { scanBarcode } from './nutrition-scan.js';
+import { openDish } from './nutrition-dish.js';
+
+export const plain = (s) => String(s || '').toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Chaque mot tapé commence un mot du nom (accents ignorés) : « sa » trouve saumon, pas « sans » seulement. */
+export const matches = (f, text) => {
+  const words = (s) => plain(s).split(/[^a-z0-9]+/).filter((w) => w && w !== 'sans');
+  const hay = words(`${f.name} ${f.brand || ''}`);
+  return words(text).every((w) => hay.some((h) => h.startsWith(w)));
+};
 
 export const MEALS = [
   { id: 'matin', icon: '🥐', label: 'Petit-déjeuner' },
@@ -31,7 +40,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
       </div>
       <div class="nut-results" data-results></div>
       <div class="row nut-extra">
-        <button class="btn small" data-online>🌍 Chercher les marques en ligne</button>
+        <button class="btn small" data-dish>🍲 Composer un plat</button>
         <button class="btn small" data-quick>⚡ Calories rapides</button>
         <button class="btn small" data-create>➕ Créer un aliment</button>
       </div>
@@ -44,10 +53,13 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
   const list = body.querySelector('[data-pane="list"]');
   const detail = body.querySelector('[data-pane="detail"]');
   let tab = 'recent';
-  let lists = { recent: [], favorites: [], mine: [] };
-  let found = null;       // résultats d'une recherche, sinon null
+  let lists = { recent: [], favorites: [], mine: [], habits: [] };
+  let found = null;       // résultats de la base, null tant qu'ils ne sont pas arrivés
+  let web = { q: '', state: 'idle', results: [], error: '' };
   let timer = null;
+  let webTimer = null;
   let seq = 0;
+  const webCache = new Map();
 
   const showList = () => { detail.classList.add('hidden'); list.classList.remove('hidden'); };
   const showDetail = (node) => { detail.innerHTML = ''; detail.appendChild(node); list.classList.add('hidden'); detail.classList.remove('hidden'); };
@@ -59,6 +71,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
         <span class="emo">${esc(f.emoji)}</span>
         <span class="txt"><b>${esc(f.name)}</b><span class="muted small">${f.brand ? `${esc(f.brand)} · ` : ''}${fmt(f.kcal)} kcal / 100 g${f.nutriscore ? ` <i class="nut-score s-${f.nutriscore}">${f.nutriscore.toUpperCase()}</i>` : ''}</span></span>
       </button>
+      ${f.uses ? `<span class="nut-uses" title="Noté ${f.uses} fois">×${f.uses}</span>` : ''}
       ${f.id ? `<button class="nut-plus" title="Ajouter ${fmt(grams)} g" aria-label="Ajouter ${fmt(grams)} g">＋<small>${fmt(grams)} g</small></button>` : ''}
     </div>`);
     row.querySelector('.nut-food-main').onclick = () => pick(f);
@@ -66,21 +79,63 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     return row;
   }
 
+  const reset = () => { q.value = ''; found = null; seq++; clearTimeout(webTimer); web = { q: '', state: 'idle', results: [], error: '' }; };
+
+  function section(title, items) {
+    if (!items.length) return;
+    if (title) results.appendChild(el(`<div class="nut-section">${title}</div>`));
+    items.forEach((f) => results.appendChild(foodRow(f)));
+  }
+
   function renderList() {
-    const items = found || lists[tab];
+    const text = q.value.trim();
     results.innerHTML = '';
-    body.querySelector('[data-tabs]').classList.toggle('hidden', !!found);
-    if (!items.length) {
-      const msg = found ? 'Aucun résultat. Essayez la recherche en ligne ou créez l\'aliment.'
-        : { recent: 'Vos aliments habituels apparaîtront ici.', favorites: 'Touchez ☆ sur la fiche d\'un aliment pour le garder ici.', mine: 'Vos aliments créés et produits scannés apparaîtront ici.' }[tab];
-      results.innerHTML = `<div class="empty small">${msg}</div>`;
+    body.querySelector('[data-tabs]').classList.toggle('hidden', !!text);
+    if (!text) {
+      const items = lists[tab];
+      if (!items.length) {
+        results.innerHTML = `<div class="empty small">${{ recent: 'Vos aliments habituels apparaîtront ici.', favorites: 'Touchez ☆ sur la fiche d\'un aliment pour le garder ici.', mine: 'Vos plats, aliments créés et produits scannés apparaîtront ici.' }[tab]}</div>`;
+      }
+      section('', items);
       return;
     }
-    items.forEach((f) => results.appendChild(foodRow(f)));
+    // 1) ce que vous mangez souvent (instantané), 2) la base, 3) Open Food Facts
+    const habits = lists.habits.filter((f) => matches(f, text)).slice(0, 6);
+    const seen = new Set(habits.map((f) => f.id));
+    section('🔁 Vos habituels', habits);
+    const base = (found || []).filter((f) => !seen.has(f.id));
+    section(habits.length ? '📚 Autres aliments' : '', base.slice(0, web.results.length ? 12 : 40));
+    const codes = new Set([...habits, ...base].map((f) => f.code).filter(Boolean));
+    section('🌍 Marques et produits (Open Food Facts)', web.results.filter((f) => !codes.has(f.code)));
+    if (web.state === 'loading') results.appendChild(el('<div class="nut-section muted">⏳ Recherche en ligne…</div>'));
+    if (web.state === 'error') {
+      const n = el(`<div class="nut-section muted">🌍 ${esc(web.error)} <button class="btn small">Réessayer</button></div>`);
+      n.querySelector('button').onclick = () => online(text);
+      results.appendChild(n);
+    }
+    if (found && web.state !== 'loading' && !habits.length && !base.length && !web.results.length) {
+      results.appendChild(el('<div class="empty small">Aucun résultat : composez le plat ou créez l\'aliment.</div>'));
+    }
   }
 
   async function loadLists() {
     lists = await api('GET', `/nutrition/foods?meal=${meal}`);
+    renderList();
+  }
+
+  async function online(text) {
+    const key = plain(text);
+    if (webCache.has(key)) { web = { q: key, state: 'done', results: webCache.get(key), error: '' }; renderList(); return; }
+    web = { q: key, state: 'loading', results: [], error: '' };
+    renderList();
+    let next;
+    try {
+      const r = await api('GET', `/nutrition/online?q=${encodeURIComponent(text)}`);
+      webCache.set(key, r.results);
+      next = { q: key, state: 'done', results: r.results, error: '' };
+    } catch (e) { next = { q: key, state: 'error', results: [], error: e.message }; }
+    if (plain(q.value.trim()) !== key) return;     // la saisie a changé entre-temps
+    web = next;
     renderList();
   }
 
@@ -94,6 +149,17 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     } catch (e) { toast(e.message, true); }
   }
 
+  /** À chaque frappe : habituels tout de suite, base après 0,2 s, en ligne après une pause d'une seconde. */
+  function typed(now = false) {
+    clearTimeout(timer); clearTimeout(webTimer);
+    const text = q.value.trim();
+    found = null;
+    if (web.q !== plain(text)) web = { q: '', state: 'idle', results: [], error: '' };
+    renderList();
+    timer = setTimeout(search, now ? 0 : 200);
+    if (text.length >= 3 && web.q !== plain(text)) webTimer = setTimeout(() => online(text), now ? 0 : 1000);
+  }
+
   async function add(food, grams) {
     try {
       let id = food.id;
@@ -102,7 +168,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
       toast(`✅ ${food.name.slice(0, 40)} ajouté`);
       onChange(state);
       showList();
-      q.value = ''; found = null; seq++;
+      reset();
       loadLists();
     } catch (e) { toast(e.message, true); }
   }
@@ -115,12 +181,14 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     const node = el(`<div class="stack">
       <div class="row nut-detail-head">
         <button class="btn small ghost" data-back>‹ Retour</button><span class="spacer"></span>
+        ${f.source === 'plat' ? '<button class="btn small" data-edit>✏️ Modifier</button>' : ''}
         ${f.id && f.source !== 'ciqual' ? '<button class="btn small danger" data-del>🗑️</button>' : ''}
         ${f.id ? `<button class="icon-btn nut-star" data-fav aria-label="Favori">${f.favorite ? '⭐' : '☆'}</button>` : ''}
       </div>
-      <div class="nut-detail-name"><span class="emo">${esc(f.emoji)}</span><div><b>${esc(f.name)}</b><div class="muted small">${f.brand ? `${esc(f.brand)} · ` : ''}${{ ciqual: 'Table Ciqual (Anses)', off: 'Open Food Facts', perso: 'Ajouté par vous' }[f.source] || ''}</div></div></div>
+      <div class="nut-detail-name"><span class="emo">${esc(f.emoji)}</span><div><b>${esc(f.name)}</b><div class="muted small">${f.brand ? `${esc(f.brand)} · ` : ''}${{ ciqual: 'Table Ciqual (Anses)', off: 'Open Food Facts', perso: 'Ajouté par vous', plat: 'Plat composé' }[f.source] || ''}</div></div></div>
       <label class="field">Quantité (g ou ml)<input type="number" inputmode="decimal" min="1" max="5000" step="1" value="${Math.round(start)}" data-g></label>
       <div class="chips">${chips.map(([g, l]) => `<button class="chip day" data-v="${g}">${esc(l)}</button>`).join('')}</div>
+      ${f.recipe ? `<div class="small muted">${JSON.parse(f.recipe).items.map((i) => `${esc(i.name)} ${fmt(i.grams)} g`).join(' · ')}</div>` : ''}
       <div class="nut-preview" data-preview></div>
       <button class="btn primary nut-wide" data-add>Ajouter à ce repas</button>
     </div>`);
@@ -134,6 +202,10 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     };
     g.oninput = upd;
     node.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => { g.value = Math.round(num(b.dataset.v)); upd(); }; });
+    node.querySelector('[data-edit]')?.addEventListener('click', async () => {
+      const saved = await openDish({ dish: f });
+      if (saved) { await loadLists(); pick(saved); typed(true); }
+    });
     node.querySelector('[data-back]').onclick = showList;
     node.querySelector('[data-add]').onclick = () => (num(g.value) > 0 ? add(f, num(g.value)) : toast('Indiquez une quantité', true));
     node.querySelector('[data-fav]')?.addEventListener('click', async (e) => {
@@ -146,7 +218,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     node.querySelector('[data-del]')?.addEventListener('click', async () => {
       if (!(await confirmBox(`Retirer « ${f.name} » de la base ? Les journées déjà notées ne changent pas.`))) return;
       await api('DELETE', `/nutrition/foods/${f.id}`);
-      showList(); q.value = ''; found = null; loadLists();
+      showList(); reset(); loadLists();
     });
     showDetail(node);
     upd();
@@ -209,19 +281,6 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
     } catch (e) { toast(e.message, true); renderList(); create({ code }); }
   }
 
-  async function online(e) {
-    const text = q.value.trim();
-    if (text.length < 3) { toast('Tapez d\'abord le nom du produit', true); q.focus(); return; }
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    results.innerHTML = '<div class="empty small">⏳ Recherche dans Open Food Facts…</div>';
-    try {
-      const r = await api('GET', `/nutrition/online?q=${encodeURIComponent(text)}`);
-      seq++; found = r.results; renderList();
-    } catch (err) { toast(err.message, true); renderList(); }
-    btn.disabled = false;
-  }
-
   body.querySelectorAll('[data-meal]').forEach((b) => {
     b.onclick = () => {
       meal = b.dataset.meal;
@@ -232,10 +291,13 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
   body.querySelectorAll('[data-tab]').forEach((b) => {
     b.onclick = () => { tab = b.dataset.tab; body.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b)); renderList(); };
   });
-  q.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 220); };
-  q.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(timer); q.blur(); search(); } };
+  q.oninput = () => typed();
+  q.onkeydown = (e) => { if (e.key === 'Enter') { q.blur(); typed(true); } };
   body.querySelector('[data-scan]').onclick = scanNow;
-  body.querySelector('[data-online]').onclick = online;
+  body.querySelector('[data-dish]').onclick = async () => {
+    const saved = await openDish({ name: q.value.trim() });
+    if (saved) { await loadLists(); pick(saved); }
+  };
   body.querySelector('[data-quick]').onclick = quick;
   body.querySelector('[data-create]').onclick = () => create({ name: q.value.trim() });
 

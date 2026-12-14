@@ -80,3 +80,34 @@ test('API : journal privé, quantités, eau, enfants exclus', async (ctx) => {
   user = { email: 'x@x', member_id: kid };
   assert.equal((await call('GET', '/state')).status, 400);
 });
+
+test('plat composé : valeurs pour 100 g, parts, total identique aux ingrédients', () => {
+  const id = (q) => nut.searchFoods(1, q)[0];
+  const a = id('banane'); const b = id('riz blanc cuit');
+  const d = nut.buildDish({ name: 'Essai', servings: 2, items: [{ food_id: a.id, grams: 100 }, { food_id: b.id, grams: 200 }] });
+  assert.equal(d.portion_g, 150);
+  assert.ok(Math.abs((d.kcal * 300) / 100 - (a.kcal + 2 * b.kcal)) < 0.5);
+  assert.throws(() => nut.buildDish({ name: 'Vide', items: [] }), /ingrédients/);
+  assert.throws(() => nut.buildDish({ name: 'X', items: [{ food_id: a.id }] }), /requise/);
+});
+
+test('recherche en ligne : secours si le service principal échoue, nouvelle tentative, cache', async (ctx) => {
+  const real = global.fetch; ctx.after(() => { global.fetch = real; });
+  const calls = [];
+  const product = { code: '123456789', product_name: 'Houmous', brands: 'Démo', nutriments: { 'energy-kcal_100g': 300 } };
+  let legacyTries = 0;
+  global.fetch = async (url) => {
+    calls.push(new URL(url).host);
+    if (String(url).includes('search.openfoodfacts.org')) return new Response('', { status: 500 });
+    legacyTries += 1;
+    if (legacyTries === 1) return new Response('', { status: 503 });
+    return new Response(JSON.stringify({ products: [product] }), { status: 200 });
+  };
+  assert.equal((await nut.searchOnline('houmous'))[0].name, 'Houmous');
+  assert.deepEqual(calls, ['search.openfoodfacts.org', 'world.openfoodfacts.org', 'world.openfoodfacts.org']);
+  await nut.searchOnline('Houmous');
+  assert.equal(calls.length, 3);
+  // format du service principal : « brands » en liste
+  global.fetch = async () => new Response(JSON.stringify({ hits: [{ ...product, brands: ['Marque A', 'B'] }] }), { status: 200 });
+  assert.equal((await nut.searchOnline('pois chiches'))[0].brand, 'Marque A');
+});

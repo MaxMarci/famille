@@ -16,6 +16,8 @@ agendas Google, écran tablette pour la maison et rappels sur smartphone.
   Garde-fous : minimum 1500 kcal (homme) / 1200 kcal (femme), déficit limité à 20 %, aucun déficit si IMC bas,
   grossesse, allaitement ou suivi médical. Objectifs saisissables à la main.
 - **Journal** : 4 repas, jauge, eau, reprise du repas de la veille, saisie rapide, export CSV.
+- **Plats composés** : « 🍲 Composer un plat », ou « Enregistrer comme plat » sous un repas noté. Communs aux deux parents.
+- **Saisie** : vos habituels dès la 1re lettre, puis la base, puis Open Food Facts automatiquement (3 lettres, 1 s de pause).
 - **Aliments** : table Ciqual 2025 de l'Anses (3 403 aliments, Licence Ouverte, `server/ciqual.json`), vos aliments,
   et [Open Food Facts](https://fr.openfoodfacts.org) (ODbL) pour les codes-barres et les marques.
   Le serveur doit pouvoir joindre `world.openfoodfacts.org` ; les codes scannés et les mots cherchés en ligne y sont envoyés.

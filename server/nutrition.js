@@ -70,6 +70,11 @@ CREATE TABLE IF NOT EXISTS nutri_favorites (
 );
 `);
 
+// v10.1 : plats composés (liste des ingrédients)
+if (!db.prepare('PRAGMA table_info(nutri_foods)').all().some((c) => c.name === 'recipe')) {
+  db.exec('ALTER TABLE nutri_foods ADD COLUMN recipe TEXT');
+}
+
 const MEALS = ['matin', 'midi', 'soir', 'collation'];
 const NUTRIENTS = ['protein', 'carbs', 'fat', 'fiber', 'sugars', 'satfat', 'salt'];
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -99,7 +104,7 @@ const PORTIONS = [
   [/^fromage|^comte|^emmental|^cantal|^camembert|^saint nectaire|^reblochon/, 30, '1 part'], [/^burrata|^mozzarella/, 60, '1/2 boule'],
   [/^steak|^boeuf, steak/, 100, '1 steak'], [/^poulet|^dinde|^saumon|^cabillaud/, 120, '1 portion'], [/^avocat/, 80, '1/2 avocat'],
 ];
-const emojiFor = (search, grp) => (NAME_EMOJI.find(([re]) => re.test(search)) || [])[1] || GROUP_EMOJI[grp] || '🍽️';
+const emojiFor = (search, grp) => (/^sandw/.test(search) && '🥪') || (NAME_EMOJI.find(([re]) => re.test(search)) || [])[1] || GROUP_EMOJI[grp] || '🍽️';
 function portionFor(name) {
   const n = name.toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[̀-ͯ]/g, '');
   const p = PORTIONS.find(([re]) => re.test(n));
@@ -267,7 +272,13 @@ function suggestions(memberId, m) {
   const favorites = db.prepare(`SELECT ${FOOD_COLS} FROM nutri_foods f JOIN nutri_favorites v2 ON v2.food_id = f.id AND v2.member_id = @me
     WHERE f.archived = 0 ORDER BY f.name`).all({ me: memberId });
   const mine = db.prepare(`SELECT ${FOOD_COLS} FROM nutri_foods f WHERE f.source != 'ciqual' AND f.archived = 0 ORDER BY f.id DESC LIMIT 60`).all({ me: memberId });
-  return { recent, favorites, mine };
+  // tout ce qui a déjà été mangé, le plus fréquent d'abord : filtré dans le téléphone dès la 1re lettre
+  const habits = db.prepare(`SELECT ${FOOD_COLS}, COUNT(e.id) AS uses,
+      (SELECT grams FROM nutri_entries x WHERE x.food_id = f.id AND x.member_id = @me ORDER BY x.id DESC LIMIT 1) AS last_grams
+    FROM nutri_entries e JOIN nutri_foods f ON f.id = e.food_id
+    WHERE e.member_id = @me AND f.archived = 0
+    GROUP BY f.id ORDER BY uses DESC, SUM(e.meal = @meal) DESC, MAX(e.day) DESC LIMIT 300`).all({ me: memberId, meal: m || '' });
+  return { recent, favorites, mine, habits };
 }
 
 // ---------------------------------------------------------------- Open Food Facts
@@ -287,7 +298,8 @@ function fromOff(p) {
   const name = String(p.product_name_fr || p.product_name || '').trim().slice(0, 120);
   const code = String(p.code || '').replace(/\D/g, '');
   if (!name || kcal == null || !code) return null;
-  const brand = String(p.brands || '').split(',')[0].trim().slice(0, 60) || null;
+  // « brands » : texte sur la fiche produit, liste dans le service de recherche
+  const brand = String([].concat(p.brands || '')[0] || '').split(',')[0].trim().slice(0, 60) || null;
   const serving = Number(p.serving_quantity);
   return {
     source: 'off', code, name, brand, emoji: '🛒', kcal: Math.round(kcal),
@@ -299,21 +311,74 @@ function fromOff(p) {
   };
 }
 
-async function offFetch(url) {
-  let res;
-  try {
-    res = await fetch(url, {
-      headers: { 'User-Agent': `FamilleApp/10 (${config.publicUrl}; ${config.vapidSubject.replace('mailto:', '')})` },
-      signal: AbortSignal.timeout(8000),
-    });
-  } catch { bad('Open Food Facts est injoignable pour le moment'); }
-  if (res.status === 429) bad('Trop de recherches d\'affilée : réessayez dans une minute');
-  if (res.status === 404) return null;
-  if (!res.ok) bad('Open Food Facts est indisponible pour le moment');
-  return res.json().catch(() => null);
+const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+class OffError extends BadRequest {}
+
+/** Une seconde tentative automatique si le serveur est lent ou momentanément indisponible. */
+async function offFetch(url, { timeout = 9000, tries = 2 } = {}) {
+  let why = '';
+  for (let i = 0; i < tries; i++) {
+    if (i) await pause(700);
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': `FamilleApp/10 (${config.publicUrl}; ${config.vapidSubject.replace('mailto:', '')})` },
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (res.status === 404) return null;
+      if (res.status === 429) throw new OffError('Trop de recherches d\'affilée : réessayez dans une minute');
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data) return data;
+        why = 'réponse illisible';
+      } else why = `HTTP ${res.status}`;
+    } catch (e) {
+      if (e instanceof OffError) throw e;
+      why = e.name === 'TimeoutError' ? `pas de réponse en ${timeout / 1000} s` : (e.cause?.code || e.message);
+    }
+    console.warn(`[nutrition] ${new URL(url).host} : ${why} (essai ${i + 1}/${tries})`);
+  }
+  throw new OffError('Open Food Facts ne répond pas pour le moment');
 }
 
-const FOOD_FIELDS = ['source', 'code', 'name', 'brand', 'search', 'emoji', 'kcal', ...NUTRIENTS, 'portion_g', 'portion_label', 'nutriscore', 'created_by'];
+// Recherche par texte : service « Search-a-licious », ancienne recherche en secours (10 / minute au maximum).
+const searchCache = new Map();
+const calls = { main: [], legacy: [] };
+function allow(kind, max) {
+  const now = Date.now();
+  calls[kind] = calls[kind].filter((t) => now - t < 60000);
+  if (calls[kind].length >= max) return false;
+  calls[kind].push(now);
+  return true;
+}
+
+async function searchOnline(q) {
+  const key = norm(q);
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < 3600000) return hit.results;
+  const parse = (list) => (list || []).map(fromOff).filter(Boolean);
+  let results = null;
+  let error = null;
+  if (allow('main', 30)) {
+    try {
+      const data = await offFetch(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(key)}&langs=fr&page_size=20&fields=${OFF_FIELDS}`, { timeout: 6000, tries: 1 });
+      if (data && Array.isArray(data.hits)) results = parse(data.hits);
+    } catch (e) { error = e; }
+  }
+  if (!results?.length && allow('legacy', 8)) {
+    try {
+      const data = await offFetch(`${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&sort_by=unique_scans_n&fields=${OFF_FIELDS}`);
+      results = parse(data && data.products);
+    } catch (e) { error = e; }
+  }
+  if (!results) throw error || new OffError('Trop de recherches d\'affilée : réessayez dans une minute');
+  if (results.length) {
+    searchCache.set(key, { at: Date.now(), results });
+    if (searchCache.size > 300) searchCache.delete(searchCache.keys().next().value);
+  }
+  return results;
+}
+
+const FOOD_FIELDS = ['source', 'code', 'name', 'brand', 'search', 'emoji', 'kcal', ...NUTRIENTS, 'portion_g', 'portion_label', 'nutriscore', 'created_by', 'recipe'];
 function insertFood(f) {
   const row = { brand: null, code: null, portion_g: null, portion_label: null, nutriscore: null, created_by: null, ...f };
   row.search = norm(`${row.name} ${row.brand || ''}`);
@@ -394,8 +459,7 @@ router.get('/online', wrap(async (req) => {
   me(req);
   const q = String(req.query.q || '').trim().slice(0, 80);
   if (q.length < 3) bad('Tapez au moins 3 lettres');
-  const data = await offFetch(`${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&sort_by=unique_scans_n&fields=${OFF_FIELDS}`);
-  return { results: ((data && data.products) || []).map(fromOff).filter(Boolean) };
+  return { results: await searchOnline(q) };
 }));
 
 function foodFromBody(b) {
@@ -421,6 +485,48 @@ router.post('/foods', wrap((req) => {
   if (code && db.prepare("SELECT 1 FROM nutri_foods WHERE source = 'perso' AND code = ? AND archived = 0").get(code)) bad('Ce code-barres a déjà une fiche');
   if (code) db.prepare("DELETE FROM nutri_foods WHERE source = 'perso' AND code = ? AND archived = 1").run(code);
   return insertFood({ ...foodFromBody(b), source: 'perso', code, emoji: '🏠', created_by: req.user.email });
+}));
+
+/** Valeurs d'un plat à partir de ses ingrédients [{ food_id, grams }], partagé en `servings` portions. */
+function buildDish(b) {
+  const name = String(b.name || '').trim().slice(0, 120) || bad('Donnez un nom au plat');
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length || items.length > 30) bad('Un plat contient de 1 à 30 ingrédients');
+  const servings = optNum(b.servings ?? 1, 50, 'Nombre de parts') || 1;
+  const get = db.prepare('SELECT * FROM nutri_foods WHERE id = ?');
+  let weight = 0;
+  let kcal = 0;
+  const sum = {};
+  const recipe = items.map((it) => {
+    const f = get.get(Number(it.food_id)) || bad('Ingrédient inconnu');
+    const grams = optNum(it.grams, 5000, `Quantité de « ${f.name} »`) || bad(`Quantité de « ${f.name} » requise`);
+    weight += grams;
+    kcal += (f.kcal * grams) / 100;
+    NUTRIENTS.forEach((k) => { if (f[k] != null) sum[k] = (sum[k] || 0) + (f[k] * grams) / 100; });
+    return { food_id: f.id, name: f.name, emoji: f.emoji, grams, kcal: f.kcal };
+  });
+  const dish = {
+    name, kcal: Math.round((kcal / weight) * 1000) / 10, portion_g: n1(weight / servings), portion_label: 'portion',
+    recipe: JSON.stringify({ servings, items: recipe }),
+  };
+  NUTRIENTS.forEach((k) => { dish[k] = sum[k] == null ? null : Math.round((sum[k] / weight) * 10000) / 100; });
+  return dish;
+}
+const dishEmoji = (name) => { const e = emojiFor(norm(name), ''); return e === '🍽️' ? '🍲' : e; };
+
+router.post('/dishes', wrap((req) => {
+  me(req);
+  const d = buildDish(req.body || {});
+  return insertFood({ ...d, source: 'plat', emoji: dishEmoji(d.name), created_by: req.user.email });
+}));
+
+router.put('/dishes/:id', wrap((req) => {
+  me(req);
+  const old = db.prepare("SELECT id FROM nutri_foods WHERE id = ? AND source = 'plat' AND archived = 0").get(Number(req.params.id)) || bad('Plat introuvable');
+  const d = buildDish(req.body || {});
+  const row = { ...d, search: norm(d.name), emoji: dishEmoji(d.name) };
+  db.prepare(`UPDATE nutri_foods SET ${Object.keys(row).map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...row, id: old.id });
+  return db.prepare('SELECT * FROM nutri_foods WHERE id = ?').get(old.id);
 }));
 
 router.delete('/foods/:id', wrap((req) => {
@@ -530,4 +636,4 @@ router.get('/export.csv', wrap((req, res) => {
   res.send(`﻿${head.join(';')}\n${lines.join('\n')}\n`);
 }));
 
-module.exports = { router, norm, searchFoods, fromOff, byBarcode, importCiqual, stateFor, scaled };
+module.exports = { router, norm, searchFoods, fromOff, byBarcode, searchOnline, buildDish, importCiqual, stateFor, scaled };

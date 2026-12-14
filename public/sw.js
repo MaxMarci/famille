@@ -1,5 +1,5 @@
 /* Service worker : cache de l'interface + notifications push */
-const VERSION = 'famille-v11';
+const VERSION = 'famille-v12';
 const SHELL = [
   '/', '/admin/app.css', '/admin/app.js', '/admin/core.js', '/admin/editors.js', '/admin/rule-editor.js', '/admin/push-client.js',
   '/admin/views/today.js', '/admin/views/planning.js', '/admin/views/tasks.js', '/admin/views/agendas.js',
@@ -7,7 +7,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).catch(() => null).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).catch(() => null).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -22,7 +22,8 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/display') || url.pathname === '/login') return;
   // réseau d'abord, cache en secours (hors-ligne)
   e.respondWith(
-    fetch(e.request).then((res) => {
+    // cache: 'no-cache' ignore aussi les copies « encore fraîches » gardées par le navigateur
+    fetch(e.request, { cache: 'no-cache' }).then((res) => {
       if (res.ok && !res.redirected) {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copy));

@@ -52,7 +52,8 @@ app.use('/vendor/sortable.min.js', (req, res) => res.sendFile(require.resolve('s
 const zxing = path.join(path.dirname(require.resolve('zxing-wasm/reader')), '..', '..');
 app.get('/vendor/zxing/reader.js', (req, res) => res.sendFile(path.join(zxing, 'iife', 'reader', 'index.js')));
 app.get('/vendor/zxing/zxing_reader.wasm', (req, res) => res.sendFile(path.join(zxing, 'reader', 'zxing_reader.wasm')));
-app.use(express.static(PUBLIC, { index: false, maxAge: '1h' }));
+// « no-cache » = revalidation à chaque ouverture (304 si inchangé) : jamais un nouvel écran avec un ancien app.js
+app.use(express.static(PUBLIC, { index: false, setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
 
 app.use((req, res) => res.status(404).send('Page introuvable'));
 

@@ -8,6 +8,22 @@ agendas Google, écran tablette pour la maison et rappels sur smartphone.
 | Administration (PWA) | `https://famille.chezmarci.fr/` | Connexion Google (2 comptes autorisés) |
 | Écran de la maison | `https://famille.chezmarci.fr/display` | Mot de passe `DISPLAY_PASSWORD` |
 
+## Nutrition 🥗 (journal alimentaire)
+
+- **Accès** : onglet *Nutri*, encart sur *Aujourd'hui*, raccourcis de l'icône (appui long : « Ajouter un aliment », « Scanner un produit »).
+- **Privé** : chaque parent ne voit que son profil, son journal et ses pesées. Pas de suivi pour les enfants.
+- **Profil et questionnaire** → objectif calories (Mifflin-St Jeor), protéines, glucides, lipides, fibres, eau.
+  Garde-fous : minimum 1500 kcal (homme) / 1200 kcal (femme), déficit limité à 20 %, aucun déficit si IMC bas,
+  grossesse, allaitement ou suivi médical. Objectifs saisissables à la main.
+- **Journal** : 4 repas, jauge, eau, reprise du repas de la veille, saisie rapide, export CSV.
+- **Aliments** : table Ciqual 2025 de l'Anses (3 403 aliments, Licence Ouverte, `server/ciqual.json`), vos aliments,
+  et [Open Food Facts](https://fr.openfoodfacts.org) (ODbL) pour les codes-barres et les marques.
+  Le serveur doit pouvoir joindre `world.openfoodfacts.org` ; les codes scannés et les mots cherchés en ligne y sont envoyés.
+- **Scanner** : caméra (HTTPS obligatoire), ou photo, ou saisie des chiffres. Détection native sur Android, `zxing-wasm` sinon.
+- Indépendant du module *Repas*. Outil de suivi, pas un avis médical.
+
+Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ciqual importée au démarrage).
+
 ## Fonctionnalités
 
 **Administration** (desktop + smartphone, installable)

@@ -15,6 +15,7 @@ const meals = require('./meals');
 meals.setBroadcast(health.broadcast); // même flux temps réel que la Santé
 care.setBroadcast(health.broadcast);
 const activity = require('./activity');
+const nutrition = require('./nutrition');
 const notify = require('./notify');
 const expenses = require('./expenses');
 expenses.setBroadcast(health.broadcast);
@@ -194,6 +195,7 @@ api.use('/meals', meals.router);
 
 // ---------- suivi activité (pas, sport, alcool) ----------
 api.use('/activity', activity.router);
+api.use('/nutrition', nutrition.router);
 
 // ---------- dépenses (tickets CB, scan OCR, pointage) ----------
 api.use('/expenses', expenses.router);

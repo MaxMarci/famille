@@ -10,9 +10,10 @@ import meals from './views/meals.js';
 import activity from './views/activity.js';
 import notifications from './views/notifications.js';
 import expenses from './views/expenses.js';
+import nutrition from './views/nutrition.js';
 
-const routes = { '': today, planning, taches: tasks, repas: meals, courses: meals, activite: activity, notifications, depenses: expenses, sante: health, agendas, ecran: screen, reglages: settings };
-const NAMES = { '': 'today', planning: 'planning', taches: 'taches', repas: 'repas', courses: 'courses', activite: 'activite', notifications: 'notifications', depenses: 'depenses', sante: 'sante', agendas: 'agendas', ecran: 'ecran', reglages: 'reglages' };
+const routes = { '': today, planning, taches: tasks, repas: meals, courses: meals, activite: activity, nutrition, notifications, depenses: expenses, sante: health, agendas, ecran: screen, reglages: settings };
+const NAMES = { '': 'today', planning: 'planning', taches: 'taches', repas: 'repas', courses: 'courses', activite: 'activite', nutrition: 'nutrition', notifications: 'notifications', depenses: 'depenses', sante: 'sante', agendas: 'agendas', ecran: 'ecran', reglages: 'reglages' };
 const SECONDARY = ['notifications', 'agendas', 'ecran', 'reglages'];
 // sur téléphone, Planning et Repas passent aussi sous « Plus » pour laisser la place à Courses et Suivi
 const PHONE_MORE = ['planning', 'repas'];

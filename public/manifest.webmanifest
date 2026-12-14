@@ -15,6 +15,8 @@
     { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
+    { "name": "Ajouter un aliment", "short_name": "Aliment", "url": "/#/nutrition?add=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Scanner un produit", "short_name": "Scanner", "url": "/#/nutrition?scan=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Liste de courses", "short_name": "Courses", "url": "/#/repas?t=courses", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Scanner un ticket", "short_name": "Ticket", "url": "/#/depenses?scan=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Mon suivi (pas, sport, alcool)", "short_name": "Suivi", "url": "/#/activite", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },

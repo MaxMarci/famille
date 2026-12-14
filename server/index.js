@@ -48,6 +48,10 @@ app.get(['/display', '/ecran'], (req, res) =>
 // Fichiers statiques
 app.get('/sw.js', (req, res) => res.set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }).sendFile(path.join(PUBLIC, 'sw.js')));
 app.use('/vendor/sortable.min.js', (req, res) => res.sendFile(require.resolve('sortablejs/Sortable.min.js')));
+// lecteur de codes-barres (téléphones sans détection native, ex. iPhone)
+const zxing = path.join(path.dirname(require.resolve('zxing-wasm/reader')), '..', '..');
+app.get('/vendor/zxing/reader.js', (req, res) => res.sendFile(path.join(zxing, 'iife', 'reader', 'index.js')));
+app.get('/vendor/zxing/zxing_reader.wasm', (req, res) => res.sendFile(path.join(zxing, 'reader', 'zxing_reader.wasm')));
 app.use(express.static(PUBLIC, { index: false, maxAge: '1h' }));
 
 app.use((req, res) => res.status(404).send('Page introuvable'));

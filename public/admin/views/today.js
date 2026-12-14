@@ -3,6 +3,7 @@ import { editRoutine, editTask } from '../editors.js';
 import { pushSupported, currentSubscription, subscribe } from '../push-client.js';
 import { todayCard } from './care.js';
 import { todayWidget as activityStrip } from './activity.js';
+import { todayWidget as nutritionStrip } from './nutrition.js';
 
 let filter = null;
 
@@ -31,6 +32,7 @@ export default async function today(view) {
     <div id="care-banner"></div>
     <div id="meal-banner"></div>
     <div id="activity-strip"></div>
+    <div id="nutrition-strip"></div>
     <div id="filter" style="margin-bottom:16px"></div>
     <div class="grid grid-2">
       <section class="card"><div class="row" style="margin-bottom:12px"><h2>📋 Aujourd'hui</h2><span class="spacer"></span><span class="badge accent" id="now-clock"></span></div><div id="tl-today" class="timeline"></div></section>
@@ -122,6 +124,7 @@ export default async function today(view) {
   // Traitements du jour et cycle (module Santé)
   todayCard(view.querySelector('#care-banner'));
   activityStrip(view.querySelector('#activity-strip'));
+  nutritionStrip(view.querySelector('#nutrition-strip'));
 
   // Repas du moment (module Repas) — seulement s'ils ne sont pas déjà dans le programme
   const inAgenda = agenda[tk].items.some((i) => i.kind === 'meal');

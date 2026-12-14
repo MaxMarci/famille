@@ -13,6 +13,8 @@ const config = {
   sessionSecret: env.SESSION_SECRET || '',
   displayPassword: env.DISPLAY_PASSWORD || '',
   vapidSubject: env.VAPID_SUBJECT || 'mailto:admin@example.com',
+  geminiApiKey: (env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (env.GEMINI_MODEL || '').trim() || 'gemini-3.8-flash',
   devLogin: env.DEV_LOGIN === '1' && env.NODE_ENV !== 'production',
   // Lezoux par défaut, pour la météo de l'écran
   latitude: Number(env.LATITUDE) || 45.8267,

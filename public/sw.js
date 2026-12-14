@@ -1,9 +1,9 @@
 /* Service worker : cache de l'interface + notifications push */
-const VERSION = 'famille-v13';
+const VERSION = 'famille-v14';
 const SHELL = [
   '/', '/admin/app.css', '/admin/app.js', '/admin/core.js', '/admin/editors.js', '/admin/rule-editor.js', '/admin/push-client.js',
   '/admin/views/today.js', '/admin/views/planning.js', '/admin/views/tasks.js', '/admin/views/agendas.js',
-  '/admin/views/screen.js', '/admin/views/settings.js', '/admin/views/health.js', '/admin/views/care.js', '/admin/health.css', '/admin/views/meals.js', '/admin/meals.css', '/admin/views/activity.js', '/admin/activity.css', '/admin/views/notifications.js', '/admin/notifications.css', '/admin/views/expenses.js', '/admin/expenses.css', '/admin/expense-parse.mjs', '/admin/views/nutrition.js', '/admin/views/nutrition-add.js', '/admin/views/nutrition-dish.js', '/admin/views/nutrition-scan.js', '/admin/views/nutrition-profile.js', '/admin/nutrition.css', '/vendor/sortable.min.js', '/icons/icon-192.png', '/manifest.webmanifest',
+  '/admin/views/screen.js', '/admin/views/settings.js', '/admin/views/health.js', '/admin/views/care.js', '/admin/health.css', '/admin/views/meals.js', '/admin/meals.css', '/admin/views/activity.js', '/admin/activity.css', '/admin/views/notifications.js', '/admin/notifications.css', '/admin/views/expenses.js', '/admin/expenses.css', '/admin/expense-parse.mjs', '/admin/views/nutrition.js', '/admin/views/nutrition-add.js', '/admin/views/nutrition-dish.js', '/admin/views/nutrition-photo.js', '/admin/views/nutrition-scan.js', '/admin/views/nutrition-profile.js', '/admin/nutrition.css', '/vendor/sortable.min.js', '/icons/icon-192.png', '/manifest.webmanifest',
 ];
 
 self.addEventListener('install', (e) => {

@@ -70,6 +70,12 @@
 .nut-ing .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .nut-ing input { width: 76px; text-align: right; }
 .nut-dish-found { max-height: 30vh; overflow-y: auto; }
+.nut-photo { width: 100%; max-height: 24vh; object-fit: cover; border-radius: 12px; }
+.nut-seen { border-bottom: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.nut-seen .head, .nut-seen .set { display: flex; align-items: center; gap: 8px; }
+.nut-seen .head b { flex: 1; min-width: 0; }
+.nut-seen select { flex: 1; min-width: 0; }
+.nut-seen input { width: 76px; text-align: right; }
 .nut-star { font-size: 1.5rem; }
 .nut-detail-name { display: flex; gap: 12px; align-items: center; }
 .nut-detail-name .emo { font-size: 2rem; }

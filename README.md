@@ -18,6 +18,10 @@ agendas Google, écran tablette pour la maison et rappels sur smartphone.
 - **Journal** : 4 repas, jauge, eau, reprise du repas de la veille, saisie rapide, export CSV.
 - **Plats composés** : « 🍲 Composer un plat », ou « Enregistrer comme plat » sous un repas noté. Communs aux deux parents.
 - **Saisie** : vos habituels dès la 1re lettre, puis la base, puis Open Food Facts automatiquement (3 lettres, 1 s de pause).
+- **Photo du plat** (facultatif) : ajoutez `GEMINI_API_KEY=…` dans `.env` (modèle : `GEMINI_MODEL`, par défaut
+  `gemini-3.8-flash`). La photo réduite est envoyée à Google Gemini et n'est pas enregistrée ; l'IA propose les aliments
+  et les poids, rapprochés de la base, à corriger avant l'ajout. Les conditions de l'API Gemini demandent l'offre
+  payante pour une appli utilisée en Europe.
 - **Aliments** : table Ciqual 2025 de l'Anses (3 403 aliments, Licence Ouverte, `server/ciqual.json`), vos aliments,
   et [Open Food Facts](https://fr.openfoodfacts.org) (ODbL) pour les codes-barres et les marques.
   Le serveur doit pouvoir joindre `world.openfoodfacts.org` ; les codes scannés et les mots cherchés en ligne y sont envoyés.

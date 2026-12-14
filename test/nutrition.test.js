@@ -111,3 +111,46 @@ test('recherche en ligne : secours si le service principal échoue, nouvelle ten
   global.fetch = async () => new Response(JSON.stringify({ hits: [{ ...product, brands: ['Marque A', 'B'] }] }), { status: 200 });
   assert.equal((await nut.searchOnline('pois chiches'))[0].brand, 'Marque A');
 });
+
+test('photo : réponse Gemini bornée, rapprochement avec la base, ajout au repas', () => {
+  const vision = require('../server/vision');
+  const answer = { candidates: [{ content: { parts: [{ text: 'réflexion', thought: true }, { text: JSON.stringify({
+    dish: 'Sandwich saumon avocat',
+    items: [{ name: 'Saumon fumé', search: 'saumon fume', grams: 120, kcal: 185, protein: 22, carbs: 0, fat: 11 },
+      { name: 'Chose inconnue', search: 'zzzz', grams: 9999, kcal: 5000, protein: -3, carbs: 1, fat: 1 }],
+  }) }] } }] };
+  const seen = vision.parseAnswer(answer);
+  assert.equal(seen.items.length, 2);
+  assert.deepEqual([seen.items[1].grams, seen.items[1].kcal, seen.items[1].protein], [2000, 950, 0]);
+  assert.throws(() => vision.parseAnswer({}), vision.VisionError);
+  const fish = nut.matchPhotoItem(1, seen.items[0]);
+  assert.ok(fish.pick && /saumon/i.test(fish.options[0].name));
+  const unknown = nut.matchPhotoItem(1, seen.items[1]);
+  assert.equal(unknown.pick, null);
+  assert.equal(unknown.options.length, 0);
+  const a = nut.aiFood({ name: 'Sauce maison', ai: { kcal: 120, protein: 2, carbs: 8, fat: 9 } }, 'x@y');
+  assert.equal(a.source, 'ia');
+  assert.equal(nut.aiFood({ name: 'sauce maison', ai: { kcal: 125 } }, 'x@y').id, a.id);   // pas de doublon
+});
+
+test('photo : clé absente, quota, erreur passagère puis réussite', async () => {
+  const vision = require('../server/vision');
+  const config = require('../server/config');
+  const real = global.fetch;
+  try {
+    config.geminiApiKey = '';
+    await assert.rejects(vision.analyzePhoto('/9j/AAAA'), /GEMINI_API_KEY/);
+    config.geminiApiKey = 'cle-de-test';
+    global.fetch = async () => new Response('quota', { status: 429 });
+    await assert.rejects(vision.analyzePhoto('/9j/AAAA'), /Quota/);
+    let n = 0;
+    global.fetch = async (url, opt) => {
+      assert.ok(!url.includes('cle-de-test'));            // la clé voyage dans l'en-tête, pas dans l'adresse
+      assert.equal(opt.headers['x-goog-api-key'], 'cle-de-test');
+      return ++n === 1 ? new Response('x', { status: 503 })
+        : Response.json({ candidates: [{ content: { parts: [{ text: '{"dish":"Rien","items":[]}' }] } }] });
+    };
+    assert.deepEqual(await vision.analyzePhoto('/9j/AAAA'), { dish: 'Rien', items: [] });
+    assert.equal(n, 2);
+  } finally { global.fetch = real; config.geminiApiKey = ''; }
+});

@@ -2,6 +2,7 @@
 import { api, el, esc, modal, toast, confirmBox } from '../core.js';
 import { scanBarcode } from './nutrition-scan.js';
 import { openDish } from './nutrition-dish.js';
+import { photoPane, shrink } from './nutrition-photo.js';
 
 export const plain = (s) => String(s || '').toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** Chaque mot tapé commence un mot du nom (accents ignorés) : « sa » trouve saumon, pas « sans » seulement. */
@@ -33,6 +34,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
         <input type="search" placeholder="Chercher un aliment…" autocomplete="off" enterkeyhint="search" data-q>
         <button class="btn primary" data-scan aria-label="Scanner un code-barres">📷 Scanner</button>
       </div>
+      <label class="btn nut-wide">📸 Photo du plat<input type="file" accept="image/*" hidden data-photo></label>
       <div class="chips" data-tabs>
         <button class="chip day on" data-tab="recent">🕘 Récents</button>
         <button class="chip day" data-tab="favorites">⭐ Favoris</button>
@@ -185,7 +187,7 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
         ${f.id && f.source !== 'ciqual' ? '<button class="btn small danger" data-del>🗑️</button>' : ''}
         ${f.id ? `<button class="icon-btn nut-star" data-fav aria-label="Favori">${f.favorite ? '⭐' : '☆'}</button>` : ''}
       </div>
-      <div class="nut-detail-name"><span class="emo">${esc(f.emoji)}</span><div><b>${esc(f.name)}</b><div class="muted small">${f.brand ? `${esc(f.brand)} · ` : ''}${{ ciqual: 'Table Ciqual (Anses)', off: 'Open Food Facts', perso: 'Ajouté par vous', plat: 'Plat composé' }[f.source] || ''}</div></div></div>
+      <div class="nut-detail-name"><span class="emo">${esc(f.emoji)}</span><div><b>${esc(f.name)}</b><div class="muted small">${f.brand ? `${esc(f.brand)} · ` : ''}${{ ciqual: 'Table Ciqual (Anses)', off: 'Open Food Facts', perso: 'Ajouté par vous', plat: 'Plat composé', ia: 'Estimation sur photo (IA)' }[f.source] || ''}</div></div></div>
       <label class="field">Quantité (g ou ml)<input type="number" inputmode="decimal" min="1" max="5000" step="1" value="${Math.round(start)}" data-g></label>
       <div class="chips">${chips.map(([g, l]) => `<button class="chip day" data-v="${g}">${esc(l)}</button>`).join('')}</div>
       ${f.recipe ? `<div class="small muted">${JSON.parse(f.recipe).items.map((i) => `${esc(i.name)} ${fmt(i.grams)} g`).join(' · ')}</div>` : ''}
@@ -294,6 +296,17 @@ export function openAdd({ day, meal = mealNow(), scan = false, onChange = () => 
   q.oninput = () => typed();
   q.onkeydown = (e) => { if (e.key === 'Enter') { q.blur(); typed(true); } };
   body.querySelector('[data-scan]').onclick = scanNow;
+  body.querySelector('[data-photo]').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      await photoPane({
+        image: await shrink(file), day, meal: () => meal, show: showDetail, back: showList,
+        done: (state) => { onChange(state); showList(); reset(); loadLists(); },
+      });
+    } catch { toast('Photo illisible', true); }
+  };
   body.querySelector('[data-dish]').onclick = async () => {
     const saved = await openDish({ name: q.value.trim() });
     if (saved) { await loadLists(); pick(saved); }

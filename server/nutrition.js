@@ -6,12 +6,14 @@
  *  - Journal, profil et pesées strictement personnels : chacun ne lit et n'écrit QUE les siens
  *    (le membre vient de la session, jamais de la requête). La base d'aliments est commune.
  *  - Base : table Ciqual 2025 de l'Anses (Licence Ouverte) + vos aliments + produits scannés.
+ *  - Photo d'un plat : aliments reconnus par Gemini (vision.js), rapprochés de la base.
  *  - Codes-barres et recherche de marques : Open Food Facts (licence ODbL), appelé par le serveur.
  */
 const express = require('express');
 const { db } = require('./db');
 const config = require('./config');
 const calc = require('./nutrition-calc');
+const vision = require('./vision');
 const { toKey, addDays } = require('./recurrence');
 
 db.exec(`
@@ -135,7 +137,7 @@ const wrap = (fn) => async (req, res) => {
     const out = await fn(req, res);
     if (!res.headersSent) res.json(out);
   } catch (e) {
-    if (e instanceof BadRequest || e instanceof calc.ProfileError) return res.status(400).json({ error: e.message });
+    if (e instanceof BadRequest || e instanceof calc.ProfileError || e instanceof vision.VisionError) return res.status(400).json({ error: e.message });
     console.error('[nutrition]', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
@@ -342,7 +344,7 @@ async function offFetch(url, { timeout = 9000, tries = 2 } = {}) {
 
 // Recherche par texte : service « Search-a-licious », ancienne recherche en secours (10 / minute au maximum).
 const searchCache = new Map();
-const calls = { main: [], legacy: [] };
+const calls = { main: [], legacy: [], photo: [] };
 function allow(kind, max) {
   const now = Date.now();
   calls[kind] = calls[kind].filter((t) => now - t < 60000);
@@ -403,6 +405,37 @@ async function byBarcode(code) {
   return { food: null, code, name: p ? String(p.product_name_fr || p.product_name || '').slice(0, 120) : '' };
 }
 
+// ---------------------------------------------------------------- photo d'un plat
+/** Aliments de la base qui ressemblent à ce que l'IA a vu ; `pick` = celui dont les calories concordent. */
+function matchPhotoItem(memberId, item) {
+  const words = norm(item.search).split(' ').filter(Boolean);
+  let found = [];
+  while (words.length && !found.length) {
+    found = searchFoods(memberId, words.join(' '));
+    words.pop();
+  }
+  const close = (f) => Math.abs(f.kcal - item.kcal) <= Math.max(40, item.kcal * 0.3);
+  const options = [...found.filter(close), ...found.filter((f) => !close(f))].slice(0, 6)
+    .map((f) => ({ id: f.id, name: f.brand ? `${f.name} (${f.brand})` : f.name, emoji: f.emoji, kcal: f.kcal }));
+  return {
+    name: item.name, grams: item.grams, pick: found.some(close) ? options[0].id : null, options,
+    ai: { kcal: item.kcal, protein: item.protein, carbs: item.carbs, fat: item.fat },
+  };
+}
+
+/** Aliment estimé par l'IA : gardé dans la base pour pouvoir le reprendre ou en faire un plat. */
+function aiFood(item, email) {
+  const name = String(item.name || '').trim().slice(0, 120) || bad('Nom requis');
+  const v = item.ai || {};
+  const kcal = optNum(v.kcal, 950, 'Calories pour 100 g') ?? bad('Calories requises');
+  const old = db.prepare("SELECT * FROM nutri_foods WHERE source = 'ia' AND search = ? AND archived = 0 AND ABS(kcal - ?) <= ?")
+    .get(norm(name), kcal, Math.max(10, kcal * 0.1));
+  if (old) return old;
+  const f = { source: 'ia', name, kcal, emoji: emojiFor(norm(name), ''), created_by: email };
+  ['protein', 'carbs', 'fat'].forEach((k) => { f[k] = optNum(v[k], 100, k); });
+  return insertFood(f);
+}
+
 // ---------------------------------------------------------------- routes
 const router = express.Router();
 
@@ -460,6 +493,31 @@ router.get('/online', wrap(async (req) => {
   const q = String(req.query.q || '').trim().slice(0, 80);
   if (q.length < 3) bad('Tapez au moins 3 lettres');
   return { results: await searchOnline(q) };
+}));
+
+router.post('/photo', wrap(async (req) => {
+  const m = me(req);
+  const image = String(req.body?.image || '').replace(/^data:image\/jpeg;base64,/, '');
+  if (!/^\/9j\/[A-Za-z0-9+/]+=*$/.test(image)) bad('Photo illisible');
+  if (!allow('photo', 10)) bad('Trop de photos d\'affilée : réessayez dans une minute');
+  const seen = await vision.analyzePhoto(image, String(req.body?.hint || '').trim().slice(0, 200));
+  return { dish: seen.dish, items: seen.items.map((i) => matchPhotoItem(m.id, i)) };
+}));
+
+router.post('/photo/add', wrap((req) => {
+  const m = me(req);
+  const b = req.body || {};
+  const base = { member_id: m.id, day: day(b.day), meal: meal(b.meal) };
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length || items.length > 12) bad('Aucun aliment à ajouter');
+  db.transaction(() => items.forEach((it) => {
+    const f = it.food_id
+      ? db.prepare('SELECT * FROM nutri_foods WHERE id = ?').get(Number(it.food_id)) || bad('Aliment inconnu')
+      : aiFood(it, req.user.email);
+    const grams = optNum(it.grams, 5000, `Quantité de « ${f.name} »`) || bad(`Quantité de « ${f.name} » requise`);
+    insertEntry({ ...base, food_id: f.id, name: f.brand ? `${f.name} (${f.brand})` : f.name, emoji: f.emoji, grams, ...scaled(f, grams) });
+  }))();
+  return stateFor(m, base.day);
 }));
 
 function foodFromBody(b) {
@@ -636,4 +694,4 @@ router.get('/export.csv', wrap((req, res) => {
   res.send(`﻿${head.join(';')}\n${lines.join('\n')}\n`);
 }));
 
-module.exports = { router, norm, searchFoods, fromOff, byBarcode, searchOnline, buildDish, importCiqual, stateFor, scaled };
+module.exports = { router, matchPhotoItem, aiFood, norm, searchFoods, fromOff, byBarcode, searchOnline, buildDish, importCiqual, stateFor, scaled };

@@ -22,6 +22,8 @@ expenses.setBroadcast(health.broadcast);
 activity.setBroadcast(health.broadcast);
 
 const api = express.Router();
+// photo d'un plat : corps plus gros, réservé aux parents connectés
+api.use('/nutrition/photo', requireAdmin, express.json({ limit: '6mb' }));
 api.use(express.json({ limit: '200kb' }));
 
 // ---------- validation ----------

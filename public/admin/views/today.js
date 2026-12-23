@@ -1,15 +1,16 @@
 import { api, state, el, esc, avatars, itemColor, todayKey, addDays, nowHM, fmtDay, memberFilter, guard, toast } from '../core.js';
-import { editRoutine, editTask } from '../editors.js';
+import { editRoutine, editTask, completeTask } from '../editors.js';
 import { pushSupported, currentSubscription, subscribe } from '../push-client.js';
 import { todayCard } from './care.js';
 import { todayWidget as activityStrip } from './activity.js';
 import { todayWidget as nutritionStrip } from './nutrition.js';
 
 let filter = null;
+let showPast = false;
 
 export default async function today(view) {
   const tk = todayKey();
-  const [agenda, allTasks, sick, meals] = await Promise.all([
+  let [agenda, allTasks, sick, meals] = await Promise.all([
     api('GET', `/agenda?from=${tk}&to=${addDays(tk, 1)}`),
     api('GET', '/tasks'),
     api('GET', '/health/summary').catch(() => []),
@@ -43,14 +44,22 @@ export default async function today(view) {
     </div>`;
 
   view.querySelector('#filter').appendChild(memberFilter(filter, (id) => { filter = id; draw(); }));
-  view.querySelector('#add-routine').onclick = async () => { if (await editRoutine()) today(view); };
-  view.querySelector('#add-task').onclick = async () => { if (await editTask(null, { due_date: tk })) today(view); };
+  view.querySelector('#add-routine').onclick = async () => { if (await editRoutine()) refresh(); };
+  view.querySelector('#add-task').onclick = async () => { if (await editTask(null, { due_date: tk })) refresh(); };
+
+  // met à jour les listes sur place, sans perdre la position dans la page
+  async function refresh() {
+    [agenda, allTasks] = await guard(() => Promise.all([api('GET', `/agenda?from=${tk}&to=${addDays(tk, 1)}`), api('GET', '/tasks')]));
+    if (view.querySelector('#tl-today')) draw();
+  }
 
   const keep = (it) => filter == null || (it.member_ids || []).includes(filter) || !(it.member_ids || []).length;
 
+  const isPast = (it, now) => !!it.start && (it.end ? it.end <= now : it.start < now) && !it.all_day;
+
   function line(it, dayKey, isToday) {
     const now = nowHM();
-    const past = isToday && it.start && (it.end ? it.end <= now : it.start < now) && !it.all_day;
+    const past = isToday && isPast(it, now);
     const isNow = isToday && it.start && it.end && it.start <= now && now < it.end;
     const n = el(`<div class="tl-item clickable ${past ? 'past' : ''} ${isNow ? 'now' : ''} ${it.checked ? 'done' : ''}" style="--c:${itemColor(it)}">
       <span class="time">${it.all_day ? '<span class="small muted">Journée</span>' : esc(it.start || '')}</span>
@@ -61,10 +70,10 @@ export default async function today(view) {
     n.onclick = async () => {
       if (it.kind === 'routine') {
         const r = (await api('GET', '/routines')).find((x) => x.id === it.id);
-        if (r && await editRoutine(r)) today(view);
+        if (r && await editRoutine(r)) refresh();
       } else if (it.kind === 'task') {
         const t = allTasks.find((x) => x.id === it.id);
-        if (t && await editTask(t)) today(view);
+        if (t && await editTask(t)) refresh();
       } else if (it.kind === 'meal') location.hash = `#/repas?d=${dayKey}`;
     };
     return n;
@@ -75,7 +84,16 @@ export default async function today(view) {
     box.innerHTML = '';
     const list = items.filter(keep);
     if (!list.length) box.innerHTML = `<div class="empty"><span class="big">🌤️</span>${emptyMsg}</div>`;
-    list.forEach((it) => box.appendChild(line(it, dayKey, isToday)));
+    // les créneaux passés sont repliés : on voit tout de suite la suite de la journée
+    const past = isToday ? list.filter((it) => isPast(it, nowHM())) : [];
+    if (past.length) {
+      const fold = el(`<button class="tl-fold" aria-expanded="${showPast}">${showPast ? '▾' : '▸'} ${past.length} créneau${past.length > 1 ? 'x' : ''} passé${past.length > 1 ? 's' : ''}</button>`);
+      fold.onclick = () => { showPast = !showPast; draw(); };
+      box.appendChild(fold);
+      if (showPast) past.forEach((it) => box.appendChild(line(it, dayKey, isToday)));
+      if (past.length === list.length) box.appendChild(el('<div class="empty small">✨ Plus rien de prévu aujourd\'hui</div>'));
+    }
+    list.filter((it) => !past.includes(it)).forEach((it) => box.appendChild(line(it, dayKey, isToday)));
   }
 
   function draw() {
@@ -95,15 +113,10 @@ export default async function today(view) {
       const badge = !t.due_date ? '' : late ? '<span class="badge late">en retard</span>'
         : t.due_date === tk ? '<span class="badge today">aujourd\'hui</span>' : `<span class="badge">${esc(fmtDay(t.due_date, { weekday: 'short', day: 'numeric' }))}</span>`;
       const n = el(`<div class="tl-item clickable" style="--c:${t.priority === 2 ? 'var(--danger)' : itemColor(t)}">
-        <span class="emo">${esc(t.icon)}</span><span class="title">${esc(t.title)}<div class="sub">${t.status === 'doing' ? '⏳ en cours · ' : ''}${badge}</div></span>
-        ${avatars(t.member_ids)}<button class="icon-btn" title="Marquer comme fait">✅</button></div>`);
-      n.querySelector('button').onclick = async (e) => {
-        e.stopPropagation();
-        await guard(() => api('PUT', `/tasks/${t.id}`, { ...t, status: 'done' }));
-        toast(t.recurrence ? 'Bravo ! Prochaine occurrence planifiée 🔁' : 'Bravo ! 🎉');
-        today(view);
-      };
-      n.onclick = async () => { if (await editTask(t)) today(view); };
+        <span class="emo">${esc(t.icon)}</span><span class="title">${esc(t.title)}<div class="sub">${t.status === 'doing' ? `⏳ en cours${badge ? ' · ' : ''}` : ''}${badge}</div></span>
+        ${avatars(t.member_ids)}<button class="tick-btn" title="Marquer comme fait" aria-label="Marquer « ${esc(t.title)} » comme fait">✓</button></div>`);
+      n.querySelector('button').onclick = (e) => { e.stopPropagation(); e.currentTarget.disabled = true; completeTask(t, refresh); };
+      n.onclick = async () => { if (await editTask(t)) refresh(); };
       box.appendChild(n);
     }
   }
@@ -146,5 +159,11 @@ export default async function today(view) {
   }
 
   const timer = setInterval(draw, 60000);
-  return () => clearInterval(timer);
+  // appli laissée ouverte en arrière-plan : on repart sur des données fraîches (et sur le bon jour)
+  const onVis = () => {
+    if (document.visibilityState !== 'visible' || document.querySelector('.modal-back')) return;
+    if (todayKey() !== tk) window.dispatchEvent(new Event('hashchange')); else refresh().catch(() => {});
+  };
+  document.addEventListener('visibilitychange', onVis);
+  return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
 }

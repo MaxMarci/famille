@@ -1,5 +1,5 @@
 // 🌡️ Santé — suivi de la fièvre et des prises de médicaments (ex-appli « Sick »)
-import { state, el, esc, modal, confirmBox, toast, loadMembers } from '../core.js';
+import { state, el, esc, modal, confirmBox, toast, loadMembers, showActiveChip } from '../core.js';
 import { loadCare, viewTreatments, viewCycle, memberPills, handleAction, handleChange, setRedraw, drawCheckinChart, openPendingCheckin } from './care.js';
 
 const H = 3600e3;
@@ -428,13 +428,14 @@ export default async function health(view) {
       </div></div>`;
     if (mid && member(mid)) h += viewMember(member(mid));
     else {
-      h += `<div class="chips" style="margin-bottom:16px">
+      h += `<div class="chips chips-scroll" style="margin-bottom:16px">
         ${[['famille', '👪 Famille'], ['traitements', '💊 Traitements'], ['cycle', '🌸 Cycle'], ...(S.data.members.some((m) => m.growth_tracking) ? [['croissance', '📏 Croissance']] : []), ['journal', '📋 Journal'], ['meds', '⚙️ Médicaments & réglages']].map(([k, l]) =>
     `<a class="chip ${tab === k ? 'on' : ''}" href="#/sante?t=${k}" style="text-decoration:none;color:inherit;padding:6px 12px">${l}</a>`).join('')}</div>`;
       h += tab === 'journal' ? viewJournal() : tab === 'meds' ? viewMeds() : tab === 'croissance' ? viewGrowthAll()
         : tab === 'traitements' ? viewTreatments() : tab === 'cycle' ? viewCycle() : viewHome();
     }
     view.innerHTML = `<div class="health">${h}</div>`;
+    showActiveChip(view);
     view.querySelectorAll('[data-chart]').forEach(drawChart);
     view.querySelectorAll('[data-spark]').forEach(drawSpark);
     view.querySelectorAll('[data-growth]').forEach(drawGrowth);
@@ -570,7 +571,7 @@ export default async function health(view) {
     return h;
   }
   function viewJournal() {
-    return `<div class="chips" style="margin-bottom:12px">
+    return `<div class="chips chips-scroll" style="margin-bottom:12px">
       <button class="chip ${S.journalMember === 'all' ? 'on' : ''}" data-act="jm" data-m="all">Tout le monde</button>
       ${S.data.members.map((m) => `<button class="chip ${String(S.journalMember) === String(m.id) ? 'on' : ''}" style="--c:${m.color}" data-act="jm" data-m="${m.id}"><span class="av">${esc(m.avatar)}</span>${esc(m.name)}</button>`).join('')}</div>
       <section class="card">${timelineHTML(S.journalMember, null)}</section>
@@ -660,7 +661,7 @@ export default async function health(view) {
   });
   const onOnline = () => { flushQueue(); draw(); };
   const onVisible = () => { if (!document.hidden) { loadState().catch(() => {}); flushQueue(); refreshCare(); } };
-  let rT; const onResize = () => { clearTimeout(rT); rT = setTimeout(rerender, 150); };
+  let rT; const onResize = () => { clearTimeout(rT); rT = setTimeout(() => rerender(), 150); };
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', draw);
   window.addEventListener('resize', onResize);

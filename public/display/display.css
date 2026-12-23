@@ -164,3 +164,9 @@ body.is-offline .offline { display: block; }
 @media (orientation: portrait) {
   .meals-strip .m-item { font-size: 3vw; } .meals-strip .m-lbl { font-size: 2.1vw; } .meals-strip .m-emo { font-size: 4.4vw; }
 }
+
+/* portrait : bandeau santé lisible de loin */
+@media (orientation: portrait) {
+  .health-strip .h-av { font-size: 3.6vw; }
+  .health-strip .h-at { font-size: 2.6vw; }
+}

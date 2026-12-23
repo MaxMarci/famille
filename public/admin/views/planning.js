@@ -12,9 +12,9 @@ export default async function planning(view) {
 
   view.innerHTML = `
     <div class="page-head">
-      <div><h1>🗓️ Emploi du temps</h1><div class="muted">Les routines de la semaine type, les agendas Google et les échéances.</div></div>
+      <div><h1>🗓️ Emploi du temps</h1><div class="muted hint">Les routines de la semaine type, les agendas Google et les échéances.</div></div>
       <div class="actions">
-        <div class="chips"><button class="chip" data-mode="semaine">Semaine</button><button class="chip" data-mode="liste">Toutes les routines</button></div>
+        <div class="chips"><button class="chip" data-mode="semaine">Semaine</button><button class="chip" data-mode="liste">Routines</button></div>
         <button class="btn primary" id="add">＋ Routine</button>
       </div>
     </div>
@@ -39,13 +39,13 @@ export default async function planning(view) {
     ]);
     const tk = todayKey();
     content.innerHTML = `
-      <div class="row" style="margin-bottom:12px">
-        <button class="btn small" data-nav="-7">◀</button>
-        <b style="min-width:220px;text-align:center">Semaine du ${esc(fmtDay(weekStart, { day: 'numeric', month: 'long' }))}</b>
-        <button class="btn small" data-nav="7">▶</button>
+      <div class="wk-bar">
+        <button class="btn small" data-nav="-7" aria-label="Semaine précédente">◀</button>
+        <b>Semaine du ${esc(fmtDay(weekStart, { day: 'numeric', month: 'short' }))}</b>
+        <button class="btn small" data-nav="7" aria-label="Semaine suivante">▶</button>
         <button class="btn small ghost" data-nav="0">Aujourd'hui</button>
       </div>
-      <div class="week-tabs chips"></div>
+      <div class="week-tabs"></div>
       <div class="week"></div>`;
     content.querySelectorAll('[data-nav]').forEach((b) => {
       b.onclick = () => {
@@ -61,8 +61,12 @@ export default async function planning(view) {
     for (let i = 0; i < 7; i++) {
       const k = addDays(weekStart, i);
       const day = agenda[k];
-      const tab = el(`<button class="chip day ${k === selDay ? 'on' : ''}">${esc(fmtDay(k, { weekday: 'short', day: 'numeric' }))}</button>`);
-      tab.onclick = () => { selDay = k; draw(); };
+      const tab = el(`<button class="wk-day ${k === selDay ? 'on' : ''} ${k === tk ? 'today' : ''}" aria-label="${esc(fmtDay(k))}">${esc(fmtDay(k, { weekday: 'short' }).replace('.', ''))}<b>${fromKey(k).getDate()}</b></button>`);
+      tab.onclick = () => {
+        selDay = k;
+        tabs.querySelectorAll('.wk-day').forEach((x) => x.classList.toggle('on', x === tab));
+        week.querySelectorAll('.day-col').forEach((x) => x.classList.toggle('sel', x === col));
+      };
       tabs.appendChild(tab);
       const col = el(`<div class="day-col ${k === tk ? 'is-today' : ''} ${day.schoolOff ? 'off' : ''} ${k === selDay ? 'sel' : ''}">
         <h3>${esc(fmtDay(k, { weekday: 'long', day: 'numeric' }))}</h3>${day.holiday ? `<div class="hol">🌴 ${esc(day.holiday)}</div>` : ''}</div>`);

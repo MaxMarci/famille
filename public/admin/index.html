@@ -2,10 +2,10 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#7c6cf0">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Famille">
   <title>Organisation familiale</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -18,25 +18,26 @@
   <link rel="stylesheet" href="/admin/notifications.css">
   <link rel="stylesheet" href="/admin/expenses.css">
   <link rel="stylesheet" href="/admin/nutrition.css">
+  <link rel="stylesheet" href="/admin/mobile.css">
 </head>
 <body>
   <div class="app">
     <aside class="sidebar">
       <div class="brand"><img src="/icons/icon-192.png" alt=""> Famille</div>
       <nav class="nav">
-        <a href="#/" data-route="today"><span class="ico">🏠</span><span class="lbl" data-short="Jour">Aujourd'hui</span></a>
-        <a href="#/planning" data-route="planning" class="nav-phone-more"><span class="ico">🗓️</span><span class="lbl" data-short="Planning">Planning</span></a>
-        <a href="#/taches" data-route="taches"><span class="ico">✅</span><span class="lbl" data-short="Tâches">Tâches</span></a>
-        <a href="#/repas?t=courses" data-route="courses" class="nav-quick"><span class="ico">🛒<b class="nav-cnt hidden" id="nav-shop-cnt"></b></span><span class="lbl" data-short="Courses">Courses</span></a>
-        <a href="#/depenses" data-route="depenses" class="nav-quick"><span class="ico">💳</span><span class="lbl" data-short="Dépenses">Dépenses</span></a>
-        <a href="#/activite" data-route="activite" class="nav-quick"><span class="ico">💪</span><span class="lbl" data-short="Suivi">Mon suivi</span></a>
-        <a href="#/nutrition" data-route="nutrition" class="nav-quick"><span class="ico">🥗</span><span class="lbl" data-short="Nutri">Nutrition</span></a>
-        <a href="#/repas" data-route="repas" class="nav-meals nav-phone-more hidden"><span class="ico">🍽️</span><span class="lbl" data-short="Repas">Repas</span></a>
-        <a href="#/sante" data-route="sante"><span class="ico">🌡️</span><span class="lbl" data-short="Santé">Santé</span></a>
-        <a href="#/notifications" data-route="notifications" class="nav-secondary"><span class="ico">🔔</span><span class="lbl" data-short="Notifs">Notifications</span></a>
-        <a href="#/agendas" data-route="agendas" class="nav-secondary"><span class="ico">📅</span><span class="lbl" data-short="Agendas">Agendas</span></a>
-        <a href="#/ecran" data-route="ecran" class="nav-secondary"><span class="ico">📺</span><span class="lbl" data-short="Écran">Écran</span></a>
-        <a href="#/reglages" data-route="reglages" class="nav-secondary"><span class="ico">⚙️</span><span class="lbl" data-short="Réglages">Réglages</span></a>
+        <a href="#/" data-route="today" class="in-bar"><span class="ico">🏠</span><span class="lbl" data-short="Jour">Aujourd'hui</span></a>
+        <a href="#/planning" data-route="planning"><span class="ico">🗓️</span><span class="lbl" data-short="Planning">Planning</span></a>
+        <a href="#/taches" data-route="taches" class="in-bar"><span class="ico">✅</span><span class="lbl" data-short="Tâches">Tâches</span></a>
+        <a href="#/repas?t=courses" data-route="courses" class="in-bar"><span class="ico">🛒<b class="nav-cnt hidden" id="nav-shop-cnt"></b></span><span class="lbl" data-short="Courses">Courses</span></a>
+        <a href="#/depenses" data-route="depenses" class="in-bar"><span class="ico">💳</span><span class="lbl" data-short="Dépenses">Dépenses</span></a>
+        <a href="#/activite" data-route="activite"><span class="ico">💪</span><span class="lbl" data-short="Suivi">Mon suivi</span></a>
+        <a href="#/nutrition" data-route="nutrition"><span class="ico">🥗</span><span class="lbl" data-short="Nutri">Nutrition</span></a>
+        <a href="#/repas" data-route="repas" class="nav-meals hidden"><span class="ico">🍽️</span><span class="lbl" data-short="Repas">Repas</span></a>
+        <a href="#/sante" data-route="sante" class="in-bar"><span class="ico">🌡️</span><span class="lbl" data-short="Santé">Santé</span></a>
+        <a href="#/notifications" data-route="notifications"><span class="ico">🔔</span><span class="lbl" data-short="Notifs">Notifications</span></a>
+        <a href="#/agendas" data-route="agendas"><span class="ico">📅</span><span class="lbl" data-short="Agendas">Agendas</span></a>
+        <a href="#/ecran" data-route="ecran"><span class="ico">📺</span><span class="lbl" data-short="Écran">Écran</span></a>
+        <a href="#/reglages" data-route="reglages"><span class="ico">⚙️</span><span class="lbl" data-short="Réglages">Réglages</span></a>
         <a href="#" class="nav-more-btn" id="nav-more" data-route="more"><span class="ico">☰</span><span class="lbl" data-short="Plus">Plus</span></a>
       </nav>
       <div class="me" id="me"></div>

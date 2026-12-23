@@ -1,5 +1,5 @@
 // 🍽️ Repas & menus — idées de repas, menus de la semaine, modèles, liste de courses, placard
-import { state, el, esc, modal, confirmBox, toast, todayKey, addDays, mondayOf, fromKey, fmtDay, EMOJIS } from '../core.js';
+import { state, el, esc, modal, confirmBox, toast, todayKey, addDays, mondayOf, fromKey, fmtDay, EMOJIS, undoToast } from '../core.js';
 
 // ------------------------------------------------------------------ état (survit aux changements d'onglet)
 const M = {
@@ -88,15 +88,6 @@ async function loadState() {
   M.data = await call('GET', '/state');
   saveCache();
   rerender();
-}
-
-/** Toast avec bouton « Annuler » */
-function undoToast(msg, undo) {
-  document.querySelectorAll('.toast.undo').forEach((t) => t.remove());
-  const t = el(`<div class="toast undo">${esc(msg)} <button>Annuler</button></div>`);
-  t.querySelector('button').onclick = () => { t.remove(); undo(); };
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 5000);
 }
 
 /** Appui court / appui long sur les éléments [data-press] d'un conteneur. */
@@ -327,7 +318,7 @@ export default async function meals(view) {
     const nShop = M.data.shopping.filter((s) => !s.checked).length;
     const tabs = [['semaine', '📅', 'Semaine'], ['idees', '💡', 'Idées'], ['courses', '🛒', `Courses${nShop ? ` <b class="cnt">${nShop}</b>` : ''}`], ['placard', '🏠', 'Placard'], ['reglages', '⚙️', '']];
     view.innerHTML = `<div class="meals">
-      <div class="page-head"><div><h1>🍽️ Repas</h1><div class="muted small">${t === 'courses' ? 'Liste partagée, mise à jour en direct' : t === 'placard' ? 'Ce qu\'on a déjà à la maison' : 'On ne sait jamais quoi cuisiner… plus maintenant !'}</div></div></div>
+      <div class="page-head"><div><h1>${t === 'courses' ? '🛒 Courses' : '🍽️ Repas'}</h1><div class="muted small">${t === 'courses' ? 'Liste partagée, mise à jour en direct' : t === 'placard' ? 'Ce qu\'on a déjà à la maison' : 'On ne sait jamais quoi cuisiner… plus maintenant !'}</div></div></div>
       <nav class="m-tabs">${tabs.map(([k, i, l]) => `<a href="#/repas?t=${k}" class="${t === k ? 'on' : ''}" ${l ? '' : 'aria-label="Réglages"'}><span>${i}</span>${l ? `<span class="tl">${l}</span>` : ''}</a>`).join('')}</nav>
       <div class="m-body">${t === 'idees' ? viewIdeas() : t === 'courses' ? viewShopping() : t === 'placard' ? viewPantry() : t === 'reglages' ? viewSettings() : viewWeek()}</div></div>`;
     const same = draw.last === location.hash;

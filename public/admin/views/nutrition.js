@@ -260,8 +260,8 @@ export async function todayWidget(container) {
   try { d = await api('GET', '/nutrition/state'); } catch { container.innerHTML = ''; return; }
   const t = d.targets;
   container.innerHTML = `<div class="act-strip card">
-    <a href="#/nutrition" class="act-strip-title"><b>🥗 Nutrition</b></a>
-    ${t ? `<a href="#/nutrition" class="act-pill ${d.totals.kcal > (t.kcal + t.bonus) * 1.1 ? '' : 'ok'}">🔥 ${fmt(d.totals.kcal)}<span class="muted"> / ${fmt(t.kcal + t.bonus)}</span></a>
+    <a href="#/nutrition" class="act-strip-title"><b>🥗 <span class="wide">Nutrition</span></b></a>
+    ${t ? `<a href="#/nutrition" class="act-pill ${d.totals.kcal > (t.kcal + t.bonus) * 1.1 ? '' : 'ok'}">🔥 ${fmt(d.totals.kcal)}<span class="muted wide"> / ${fmt(t.kcal + t.bonus)}</span></a>
       <button class="act-pill" data-add>＋ Aliment</button><button class="act-pill" data-scan aria-label="Scanner un produit">📷</button>
       <button class="act-pill" data-water aria-label="Ajouter un verre d'eau">💧 ${fmt(d.water / 1000, 2)} L ＋</button>`
     : '<a href="#/nutrition" class="act-pill">Définir mon objectif</a>'}

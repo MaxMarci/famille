@@ -7,9 +7,6 @@
   background: var(--danger); color: #fff; font-size: .62rem; font-weight: 900; line-height: 17px; text-align: center;
   font-family: inherit;
 }
-@media (max-width: 820px) {
-  .nav a.nav-phone-more { display: none; }
-}
 
 /* ---------- page ---------- */
 .act-members .chip.off { opacity: .55; }

@@ -1,6 +1,6 @@
 {
   "name": "famille-organisation",
-  "version": "10.2.0",
+  "version": "10.3.0",
   "description": "Organisation familiale : emploi du temps, Kanban, écran tablette et notifications",
   "main": "server/index.js",
   "type": "commonjs",

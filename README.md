@@ -8,6 +8,15 @@ agendas Google, écran tablette pour la maison et rappels sur smartphone.
 | Administration (PWA) | `https://famille.chezmarci.fr/` | Connexion Google (2 comptes autorisés) |
 | Écran de la maison | `https://famille.chezmarci.fr/display` | Mot de passe `DISPLAY_PASSWORD` |
 
+## Ergonomie sur smartphone 📱
+
+- **Barre du bas** : *Jour*, 4 raccourcis au choix et *Plus*. Choix : *Plus* → « Choisir mes raccourcis », gardé sur chaque téléphone.
+  Par défaut : Tâches, Courses, Dépenses, Santé. *Plus* donne accès à toutes les autres pages et à la déconnexion.
+- **Bouton retour** : ferme la fiche ouverte. Une tâche ou une routine modifiée demande confirmation avant d'être abandonnée.
+- **Tâches** : un onglet par colonne, rond à toucher pour terminer (avec « Annuler »), « Commencer » pour passer en cours.
+- **Aujourd'hui** : créneaux passés repliés, données rafraîchies au retour dans l'appli.
+- Règles communes : `public/admin/mobile.css` (chargé en dernier).
+
 ## Nutrition 🥗 (journal alimentaire)
 
 - **Accès** : onglet *Nutri*, encart sur *Aujourd'hui*, raccourcis de l'icône (appui long : « Ajouter un aliment », « Scanner un produit »).

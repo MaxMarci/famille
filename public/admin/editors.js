@@ -1,4 +1,4 @@
-import { api, el, esc, modal, confirmBox, memberPicker, emojiField, toast, todayKey } from './core.js';
+import { api, el, esc, modal, confirmBox, memberPicker, emojiField, toast, undoToast, guard, todayKey, addDays } from './core.js';
 import { ruleEditor } from './rule-editor.js';
 
 /** Éditeur de routine (créneau de l'emploi du temps). Résout avec true si modifié. */
@@ -9,8 +9,8 @@ export async function editRoutine(routine = null, preset = {}) {
     school_only: false, notify: false, notify_before: 10, show_on_display: true, active: true,
   };
   const body = el('<div class="stack" style="gap:14px"></div>');
-  const emoji = emojiField(r.icon);
-  const title = el(`<label class="field">Intitulé<input type="text" maxlength="120" placeholder="Ex. : Devoirs, À la douche, Judo…" value="${esc(r.title)}"></label>`);
+  const title = el(`<label class="field">Intitulé<input type="text" data-enter enterkeyhint="done" maxlength="120" placeholder="Ex. : Devoirs, À la douche, Judo…" value="${esc(r.title)}"></label>`);
+  const emoji = emojiField(r.icon, title);
   const members = memberPicker(r.member_ids);
   const times = el(`<div class="row">
     <label class="field" style="flex:1">Début<input type="time" value="${esc(r.start_time)}"></label>
@@ -26,7 +26,7 @@ export async function editRoutine(routine = null, preset = {}) {
     <label class="check"><input type="checkbox" data-k="active" ${r.active ? 'checked' : ''}> Routine active</label></div>`);
 
   body.append(
-    el('<label class="field">Illustration</label>'), emoji.node, title,
+    emoji.node,
     el('<label class="field">Pour qui ?</label>'), members.node,
     times, rule.node, flags);
 
@@ -66,7 +66,19 @@ export async function editRoutine(routine = null, preset = {}) {
     else await api('POST', '/routines', data);
     toast('Enregistré ✓');
   } });
-  return modal({ title: routine ? 'Modifier la routine' : 'Nouvelle routine', body, actions });
+  const start = JSON.stringify(collect());
+  return modal({ title: routine ? 'Modifier la routine' : 'Nouvelle routine', body, actions, isDirty: () => JSON.stringify(collect()) !== start });
+}
+
+/** Termine une tâche en un geste, avec « Annuler » (retire aussi l'occurrence suivante créée). */
+export async function completeTask(t, refresh) {
+  const r = await guard(() => api('PUT', `/tasks/${t.id}`, { ...t, status: 'done' }));
+  await refresh();
+  undoToast(t.recurrence ? 'Bravo ! Prochaine prévue 🔁' : 'Bravo ! 🎉', () => guard(async () => {
+    if (r.next_id) await api('DELETE', `/tasks/${r.next_id}`);
+    await api('PUT', `/tasks/${t.id}`, t);
+    await refresh();
+  }));
 }
 
 /** Éditeur de tâche (Kanban). */
@@ -76,8 +88,8 @@ export async function editTask(task = null, preset = {}) {
     due_date: preset.due_date || '', due_time: '', recurrence: null, checklist: [], show_on_display: true, notify: false,
   };
   const body = el('<div class="stack" style="gap:14px"></div>');
-  const emoji = emojiField(t.icon);
-  const title = el(`<label class="field">Tâche<input type="text" maxlength="160" value="${esc(t.title)}" placeholder="Ex. : Prendre RDV dentiste"></label>`);
+  const title = el(`<label class="field">Tâche<input type="text" data-enter enterkeyhint="done" maxlength="160" value="${esc(t.title)}" placeholder="Ex. : Prendre RDV dentiste"></label>`);
+  const emoji = emojiField(t.icon, title);
   const members = memberPicker(t.member_ids);
   const row = el(`<div class="row">
     <label class="field" style="flex:1">Colonne<select data-k="status">
@@ -92,12 +104,12 @@ export async function editTask(task = null, preset = {}) {
   const quick = el(`<div class="chips">
     <button type="button" class="chip" data-d="0">Aujourd'hui</button><button type="button" class="chip" data-d="1">Demain</button>
     <button type="button" class="chip" data-d="7">Dans 1 semaine</button><button type="button" class="chip" data-d="">Aucune</button></div>`);
-  quick.querySelectorAll('button').forEach((b) => {
-    b.onclick = () => {
-      const d = b.dataset.d === '' ? '' : (() => { const x = new Date(); x.setDate(x.getDate() + Number(b.dataset.d)); return x.toLocaleDateString('sv-SE'); })();
-      due.querySelector('[data-k=due_date]').value = d;
-    };
-  });
+  const dueInput = due.querySelector('[data-k=due_date]');
+  const quickDate = (b) => (b.dataset.d === '' ? '' : addDays(todayKey(), Number(b.dataset.d)));
+  const syncQuick = () => quick.querySelectorAll('button').forEach((b) => b.classList.toggle('on', quickDate(b) === dueInput.value));
+  quick.querySelectorAll('button').forEach((b) => { b.onclick = () => { dueInput.value = quickDate(b); syncQuick(); }; });
+  dueInput.addEventListener('input', syncQuick);
+  syncQuick();
   const rec = ruleEditor(t.recurrence, { allowNone: true });
 
   // checklist
@@ -126,8 +138,10 @@ export async function editTask(task = null, preset = {}) {
     <label class="check"><input type="checkbox" data-k="show_on_display" ${t.show_on_display ? 'checked' : ''}> 📺 Afficher sur l'écran le jour J</label>
     <label class="check"><input type="checkbox" data-k="notify" ${t.notify ? 'checked' : ''}> 🔔 Notifier à l'heure d'échéance</label></div>`);
 
-  body.append(el('<label class="field">Illustration</label>'), emoji.node, title, el('<label class="field">Pour qui ?</label>'), members.node,
-    row, due, quick, rec.node, el('<label class="field">Liste de contrôle</label>'), cl, notes, flags);
+  // l'essentiel d'abord ; le reste est replié pour une nouvelle tâche
+  const more = el(`<details class="more-opts" ${task ? 'open' : ''}><summary>Répétition, priorité, liste, notes…</summary><div class="stack" style="gap:14px"></div></details>`);
+  more.lastElementChild.append(rec.node, row, el('<label class="field">Liste de contrôle</label>'), cl, notes, flags);
+  body.append(emoji.node, el('<label class="field">Pour qui ?</label>'), members.node, quick, due, more);
 
   const collect = () => ({
     title: title.querySelector('input').value,
@@ -159,5 +173,6 @@ export async function editTask(task = null, preset = {}) {
     else await api('POST', '/tasks', data);
     toast(data.status === 'done' && data.recurrence ? 'Terminé ✓ — prochaine occurrence créée' : 'Enregistré ✓');
   } });
-  return modal({ title: task ? 'Modifier la tâche' : 'Nouvelle tâche', body, actions });
+  const start = JSON.stringify(collect());
+  return modal({ title: task ? 'Modifier la tâche' : 'Nouvelle tâche', body, actions, isDirty: () => JSON.stringify(collect()) !== start });
 }

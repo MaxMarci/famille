@@ -402,7 +402,7 @@ function draw() {
       <div><h1>💪 Suivi</h1><div class="muted small">Pas, sport et alcool</div></div>
       <div class="actions"><button class="btn" data-settings>⚙️ Réglages</button></div>
     </div>
-    <div class="chips act-members" style="margin-bottom:12px">${state.members.map((x) => {
+    <div class="chips chips-scroll act-members" style="margin-bottom:12px">${state.members.map((x) => {
       const on = anyOn(prof(x.id));
       return `<button class="chip ${x.id === S.member ? 'on' : ''} ${on ? '' : 'off'}" data-m="${x.id}" style="--c:${x.color}"><span class="av">${esc(x.avatar)}</span>${esc(x.name)}</button>`;
     }).join('')}</div>
@@ -474,9 +474,9 @@ export async function todayWidget(container) {
   const sport = data.sport.find((r) => r.member_id === me.id && r.day === t);
   const alc = data.alcohol.find((r) => r.member_id === me.id && r.day === t);
   container.innerHTML = `<div class="act-strip card">
-    <a href="#/activite" class="act-strip-title"><b>💪 Mon suivi</b></a>
-    ${p.steps_on ? `<a href="#/activite" class="act-pill ${steps && steps.steps >= p.steps_goal ? 'ok' : ''}">👣 ${fmtInt(steps ? steps.steps : 0)}<span class="muted"> / ${fmtInt(p.steps_goal)}</span></a>` : ''}
-    ${p.sport_on ? `<button class="act-pill ${sport ? 'ok' : ''}" data-sport>${sport ? '✅ Séance faite' : '🏁 Valider ma séance'}</button>` : ''}
+    <a href="#/activite" class="act-strip-title"><b>💪 <span class="wide">Mon suivi</span></b></a>
+    ${p.steps_on ? `<a href="#/activite" class="act-pill ${steps && steps.steps >= p.steps_goal ? 'ok' : ''}">👣 ${fmtInt(steps ? steps.steps : 0)}<span class="muted wide"> / ${fmtInt(p.steps_goal)}</span></a>` : ''}
+    ${p.sport_on ? `<button class="act-pill ${sport ? 'ok' : ''}" data-sport>${sport ? '✅ Séance faite' : '🏁 <span class="wide">Valider ma séance</span><span class="narrow">Ma séance</span>'}</button>` : ''}
     ${p.alcohol_on && me.role === 'parent' ? `<span class="act-pill alc"><button data-alc="-1" ${!alc || !alc.units ? 'disabled' : ''}>−</button>🍷 ${alc ? fmtU(alc.units) : '–'}<button data-alc="1">＋</button></span>` : ''}
   </div>`;
   container.querySelector('[data-sport]')?.addEventListener('click', async () => {

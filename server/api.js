@@ -357,16 +357,17 @@ api.put('/tasks/:id', wrap((req) => {
   const id = Number(req.params.id);
   const before = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) || bad('Tâche introuvable');
   const f = taskFields(req.body, before.created_by);
+  let nextId = null;
   const tx = db.transaction(() => {
     db.prepare(`UPDATE tasks SET title=@title, notes=@notes, icon=@icon, status=@status, member_ids=@member_ids, priority=@priority,
       due_date=@due_date, due_time=@due_time, recurrence=@recurrence, checklist=@checklist, show_on_display=@show_on_display, notify=@notify,
       done_at = CASE WHEN @status = 'done' THEN COALESCE(done_at, datetime('now')) ELSE NULL END WHERE id=@id`).run({ ...f, id });
-    if (before.status !== 'done' && f.status === 'done') spawnNext({ ...before, ...f });
+    if (before.status !== 'done' && f.status === 'done') nextId = spawnNext({ ...before, ...f });
   });
   tx();
   const after = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
   if (before.status !== 'done' && after.status === 'done') notify.fire('taskDone', req.user.email, after);
-  return taskOut(after);
+  return { ...taskOut(after), next_id: nextId }; // next_id : occurrence suivante créée (pour « Annuler »)
 }));
 // déplacement par glisser-déposer : { status, ids: [ordre complet de la colonne] }
 api.post('/tasks/move', wrap((req) => {

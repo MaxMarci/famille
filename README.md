@@ -71,8 +71,10 @@ Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ci
   - Observance : pastilles des 14 derniers jours et % sur 30 jours. Encart « prises à faire » sur la page *Aujourd'hui*.
 - **Cycle 🌸** (Santé → Cycle, activable par personne) : « 🩸 Règles commencées » en une touche, intensité du jour,
   symptômes et note, calendrier du mois (règles, prévisions, fenêtre de fertilité estimée en option).
-  - Prévisions à partir de la moyenne des 6 derniers cycles (valeurs de départ réglables), retard, historique des cycles,
-    symptômes fréquents.
+  - **Prévision en fourchette** : dates à 8 chances sur 10 et à 1 chance sur 2, probabilité jour par jour, recalculée chaque jour.
+    Jusqu'à 12 cycles pris en compte, les plus récents pèsent plus ; un cycle atypique décale peu la date mais élargit la fourchette
+    (`server/cycle-forecast.js`). « Retard » n'apparaît qu'une fois la fourchette dépassée.
+  - « 📅 Ajouter d'anciennes règles » : recopier d'un coup l'historique d'une autre appli. Historique des cycles, symptômes fréquents.
   - Notifications **uniquement sur le téléphone de la personne** : 2 jours avant, et « Tes règles ont commencé ? » en cas de retard
     (bouton « 🩸 Oui » dans la notification).
   - **Bilan du soir 📝** (désactivable, heure réglable dans Cycle → ⚙️ Réglages) : une notification chaque soir sur le téléphone
@@ -388,6 +390,7 @@ server/
   health.js           module Santé : API /api/health, temps réel (SSE), rappels, croissance, résumé écran
   meals.js            module Repas : API /api/meals (catalogue, planning, modèles, courses, placard)
   meals-data.js       catalogue (aliments, saisons, plats, collections « Envie de… »)
+  cycle-forecast.js   probabilités de la date des prochaines règles
   care.js             traitements au long cours (prises, rappels, stock, ordonnance) et suivi du cycle
   expenses.js         dépenses : API /api/expenses, scan + OCR tesseract, photos des tickets, pointage, export CSV
   notify.js           centre de notifications : types, réglages par compte, heures calmes, événements entre parents, historique

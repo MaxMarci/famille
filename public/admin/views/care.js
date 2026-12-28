@@ -40,6 +40,17 @@ function schedText(t) {
   return `${days} à ${t.times.join(', ')}`;
 }
 
+const dayMonth = (k) => fmtDay(k, { day: 'numeric', month: 'short' });
+const between = (a, b) => (a === b ? `le ${dayMonth(a)}` : a.slice(0, 7) === b.slice(0, 7) ? `entre le ${Number(a.slice(8))} et le ${dayMonth(b)}` : `entre le ${dayMonth(a)} et le ${dayMonth(b)}`);
+/** « d'ici 3 à 9 j » (fourchette à 8 chances sur 10), à partir de { today?, low, high } ou d'un cycle complet. */
+function inDays(c) {
+  const low = c.forecast?.low || c.low; const high = c.forecast?.high || c.high;
+  if (!low) return `dans ${c.next_in} j`;
+  const today = c.today || todayKey();
+  const a = Math.max(0, dBetween(today, low)); const b = dBetween(today, high);
+  return a === 0 ? `d'ici ${b} j` : `dans ${a} à ${b} j`;
+}
+
 // ================================================================== résumés pour les autres vues
 /** Puces sur la carte d'un membre (accueil Santé) */
 export function memberPills(mid) {
@@ -51,7 +62,7 @@ export function memberPills(mid) {
     return `<span class="med-pill ${ok ? 'ready' : ''}" style="--pc:${d.color}"><i></i>${esc(d.name)} · ${ok ? `✓ ${fmtTime(d.at)}` : d.status === 'skipped' ? 'passée' : d.time}</span>`;
   }).join('');
   const c = C.data.cycles.find((x) => x && x.member_id === mid && !x.hidden && x.periods?.length);
-  if (c) h += `<span class="med-pill cyc"><i></i>${c.in_period ? `🌸 Règles · J${c.period_day}` : c.late ? `🌸 Retard ${c.late} j` : `🌸 J${c.day_of_cycle} · règles dans ${c.next_in} j`}</span>`;
+  if (c) h += `<span class="med-pill cyc"><i></i>${c.in_period ? `🌸 Règles · J${c.period_day}` : c.late ? `🌸 Retard ${c.late} j` : `🌸 J${c.day_of_cycle} · règles ${inDays(c)}`}</span>`;
   return h;
 }
 
@@ -233,7 +244,7 @@ export function viewCycle() {
     : `<section class="card stack"><h2>🌸 Suivi du cycle</h2>
       <div class="small muted">Noter les règles en deux touches, voir arriver les prochaines, suivre les symptômes.
       Pendant les règles, les menus mettent en avant les plats riches en fer 💪. Rien n'apparaît sur l'écran de la maison.</div>${chips}</section>`;
-  h += `<p class="small muted" style="text-align:center">Prévisions indicatives (moyenne des derniers cycles). Ce n'est pas un moyen de contraception ni un avis médical.</p>`;
+  h += `<p class="small muted" style="text-align:center">Prévisions indicatives, calculées sur les cycles notés. Ce n'est pas un moyen de contraception ni un avis médical.</p>`;
   return h;
 }
 function hiddenCard(c) {
@@ -244,14 +255,15 @@ function hiddenCard(c) {
 function statusHTML(c) {
   if (!c.periods.length) return { big: 'Pas encore de règles notées', sub: 'Note le premier jour de tes dernières règles pour lancer les prévisions.' };
   if (c.in_period) return { big: `Règles · jour ${c.period_day}`, sub: `Durée moyenne ${c.avg_period} jours` };
-  if (c.late) return { big: `Retard de ${c.late} jour${c.late > 1 ? 's' : ''}`, sub: `Règles attendues le ${short(c.next_start)}` };
+  if (c.late) return { big: `Retard de ${c.late} jour${c.late > 1 ? 's' : ''}`, sub: `Règles attendues vers le ${short(c.expected_start || c.next_start)}` };
+  if (c.forecast) return { big: `Jour ${c.day_of_cycle}`, sub: `Règles probables ${between(c.forecast.low, c.forecast.high)}` };
   return { big: `Jour ${c.day_of_cycle}`, sub: c.next_in === 0 ? 'Règles prévues aujourd\'hui' : `Règles dans ${c.next_in} jour${c.next_in > 1 ? 's' : ''} · ${short(c.next_start)}` };
 }
 function cycleBlock(c) {
   const m = mem(c.member_id); const p = c.profile;
   const st = statusHTML(c);
   const todayE = c.days.find((d) => d.date === c.today);
-  const ring = c.day_of_cycle && !c.late ? Math.min(1, c.day_of_cycle / c.avg_cycle) : 1;
+  const ring = c.day_of_cycle && !c.late ? Math.min(1, c.day_of_cycle / (dBetween(c.periods.at(-1).start, c.next_start) || c.avg_cycle)) : 1;
   const flows = C.data.flows.filter(([v]) => v >= 2);
   const me = state.me?.member_id === c.member_id;
   // symptômes fréquents pendant les règles
@@ -275,13 +287,14 @@ function cycleBlock(c) {
         ${p.checkin || c.checkins.length ? ckTodayBtn(c, me) : ''}
       </div>
     </section>
+    ${forecastSection(c)}
     <section class="card">${calendarHTML(c)}</section>
   </div><div class="stack" style="gap:14px">
     <section class="card"><h2 style="margin-bottom:8px">📊 Repères</h2>
       <div class="stats">
         <div class="card stat"><div class="k">Cycle moyen</div><div class="v">${c.avg_cycle} j</div></div>
         <div class="card stat"><div class="k">Règles</div><div class="v">${c.avg_period} j</div></div>
-        <div class="card stat"><div class="k">Prochaines</div><div class="v" style="font-size:1rem">${c.next_start ? esc(fmtDay(c.next_start, { day: 'numeric', month: 'short' })) : '–'}</div></div></div>
+        <div class="card stat"><div class="k">Date centrale</div><div class="v" style="font-size:1rem">${c.next_start ? esc(fmtDay(c.next_start, { day: 'numeric', month: 'short' })) : '–'}</div></div></div>
       <div class="small muted" style="margin-top:6px">${c.from_history ? `Moyenne des ${c.n_cycles} dernier${c.n_cycles > 1 ? 's' : ''} cycle${c.n_cycles > 1 ? 's' : ''}` : 'Valeurs de départ : elles s\'ajustent dès 2 règles notées'}${c.fertile ? ` · ovulation estimée vers le ${esc(short(c.ovulation))}` : ''}</div>
       ${c.cycles.length ? `<div class="cy-hist">${c.cycles.slice(-6).reverse().map((x) => `<div class="ch-row"><span class="small">${esc(fmtDay(x.start, { day: 'numeric', month: 'short' }))}</span>
         <span class="ch-bar"><i style="width:${Math.min(100, (x.len / 45) * 100)}%" class="${x.ok ? '' : 'odd'}"></i></span><b class="small">${x.len} j</b></div>`).join('')}</div>` : ''}
@@ -310,6 +323,27 @@ function cycleBlock(c) {
   return h;
 }
 
+/** Probabilité de début des règles, jour par jour (toucher une barre donne le détail). */
+function forecastSection(c) {
+  const f = c.forecast;
+  if (!f) return '';
+  const max = Math.max(...f.days.map((d) => d.p));
+  const inCore = (k) => k >= f.core_low && k <= f.core_high;
+  const pct = (p) => `${Math.max(1, Math.round(p * 100))} %`;
+  const bars = f.days.map((d) => `<button type="button" class="fc-bar ${inCore(d.date) ? 'core' : ''}" data-act="cy-prob"
+      data-t="${esc(`${short(d.date)} : ${pct(d.p)} de chances que les règles commencent ce jour-là`)}" aria-label="${esc(`${short(d.date)} : ${pct(d.p)}`)}" title="${esc(`${short(d.date)} : ${pct(d.p)}`)}">
+      <i style="height:${Math.round((d.p / max) * 90)}px"></i><span>${Number(d.date.slice(8))}</span></button>`).join('');
+  const n = c.cycles.filter((x) => x.ok).length;
+  return `<section class="card"><h2 style="margin-bottom:6px">🔮 Prochaines règles</h2>
+    <div><b>8 chances sur 10</b> : ${esc(between(f.low, f.high))}</div>
+    <div><b>1 chance sur 2</b> : ${esc(between(f.core_low, f.core_high))}</div>
+    <div class="fc-bars">${bars}</div>
+    <div class="small muted fc-cap" aria-live="polite">Touche une barre pour voir la probabilité du jour. ${c.in_period ? '' : `Dans les 7 jours : ${Math.round(f.week * 100)} %.`}</div>
+    <div class="small muted" style="margin-top:6px">${n < 3 ? `Calculé sur ${n} cycle${n > 1 ? 's' : ''} seulement : ajoute d'anciennes règles pour affiner la fourchette.` : `Calculé sur ${Math.min(n, 12)} cycles, les plus récents comptent davantage. La fourchette se resserre quand les cycles sont réguliers.`}</div>
+    <button class="btn small" style="margin-top:8px" data-act="cy-past" data-m="${c.member_id}">📅 Ajouter d'anciennes règles</button>
+  </section>`;
+}
+
 function calendarHTML(c) {
   const key = `${c.member_id}`;
   C.month = C.month || {};
@@ -321,6 +355,8 @@ function calendarHTML(c) {
   const ckOf = new Set((c.checkins || []).map((x) => x.date));
   const dsOf = new Set((c.checkins || []).filter((x) => x.disch).map((x) => x.date));
   const pred = (k) => c.predicted.some((r) => !r.current && k >= r.start && k <= r.end);
+  const prob = new Map((c.forecast?.days || []).map((d) => [d.date, d.p]));
+  const pMax = Math.max(...prob.values(), 0.001);
   const fert = (k) => c.fertile && k >= c.fertile.start && k <= c.fertile.end;
   let h = `<div class="row cal-nav"><button class="icon-btn" data-act="cy-month" data-m="${c.member_id}" data-n="-1" aria-label="Mois précédent">◀</button>
     <b class="cap" style="flex:1;text-align:center">${esc(new Date(y, mo - 1, 15).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))}</b>
@@ -332,9 +368,9 @@ function calendarHTML(c) {
     const d = flowOf.get(k);
     const cls = [k.slice(0, 7) !== base ? 'out' : '', k === c.today ? 'today' : '', d && d.flow ? `f${d.flow}` : '', !d?.flow && pred(k) ? 'pred' : '',
       fert(k) ? 'fert' : '', k === c.ovulation ? 'ovu' : '', k > c.today ? 'future' : ''].filter(Boolean).join(' ');
-    h += `<button class="cal-d ${cls}" data-act="cy-day" data-m="${c.member_id}" data-d="${k}">${Number(k.slice(8))}${d && (d.symptoms.length || d.note) ? '<i class="sy"></i>' : ''}${ckOf.has(k) ? '<i class="ck"></i>' : ''}${dsOf.has(k) ? '<i class="ds"></i>' : ''}</button>`;
+    h += `<button class="cal-d ${cls}" data-act="cy-day" data-m="${c.member_id}" data-d="${k}">${Number(k.slice(8))}${d && (d.symptoms.length || d.note) ? '<i class="sy"></i>' : ''}${ckOf.has(k) ? '<i class="ck"></i>' : ''}${dsOf.has(k) ? '<i class="ds"></i>' : ''}${prob.has(k) && !d?.flow ? `<i class="pw" style="opacity:${(0.25 + 0.75 * (prob.get(k) / pMax)).toFixed(2)}"></i>` : ''}</button>`;
   }
-  h += `</div><div class="cal-legend small muted"><span><i class="lg f3"></i>règles</span><span><i class="lg pred"></i>prévues</span>
+  h += `</div><div class="cal-legend small muted"><span><i class="lg f3"></i>règles</span><span><i class="lg pred"></i>prévues</span>${prob.size ? '<span><i class="lg pw"></i>début possible</span>' : ''}
     ${c.fertile ? '<span><i class="lg fert"></i>fertilité (estim.)</span>' : ''}<span><i class="lg sy"></i>symptômes</span>${ckOf.size ? '<span><i class="lg ck"></i>bilan</span>' : ''}${dsOf.size ? '<span><i class="lg ds"></i>pertes</span>' : ''}</div>`;
   return h;
 }
@@ -373,6 +409,25 @@ async function sheetDay(mid, date) {
   if (r) await reload();
 }
 
+/** Reprendre l'historique d'une autre appli : plusieurs débuts de règles d'un coup. */
+async function pickPastStarts(mid) {
+  const input = '<input type="date" class="sd" aria-label="Premier jour des règles">';
+  const body = el(`<div class="stack"><div class="small muted">Recopie le premier jour de chaque règles depuis ton ancienne appli.
+    6 à 12 dates donnent déjà une bonne fourchette. L'ordre n'a pas d'importance, mais n'en saute pas.</div>
+    <div class="stack dates" style="gap:8px">${input.repeat(4)}</div><button type="button" class="btn small more">＋ Une autre date</button></div>`);
+  body.querySelectorAll('.sd').forEach((x) => { x.max = C.data.today; });
+  body.querySelector('.more').addEventListener('click', () => {
+    const n = el(input); n.max = C.data.today; body.querySelector('.dates').append(n); n.focus();
+  });
+  const n = await modal({ title: '📅 Anciennes règles', body, actions: [{ label: 'Annuler', value: null }, { label: 'Enregistrer', cls: 'primary', onClick: async () => {
+    const dates = [...new Set([...body.querySelectorAll('.sd')].map((x) => x.value).filter(Boolean))];
+    if (!dates.length) { toast('Ajoute au moins une date', true); return false; }
+    await call('POST', `/cycle/${mid}/starts`, { dates });
+    return dates.length;
+  } }] });
+  if (n) { await reload(); toast(`📅 ${n} date${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''}`); }
+}
+
 async function pickStartDate(mid) {
   const body = el(`<div class="stack"><label class="field">Premier jour des règles<input type="date" class="sd" max="${C.data.today}" value="${addDays(C.data.today, -1)}"></label>
     <div class="small muted">Tu peux aussi saisir d'anciennes règles pour que les moyennes soient justes dès le départ.</div></div>`);
@@ -395,6 +450,8 @@ export async function handleAction(b) {
     else if (a === 'trt-stopped') { C.showStopped = !C.showStopped; redraw(); }
     else if (a === 'cy-enable') { await call('POST', '/cycle/profiles', { member_id: Number(b.dataset.m) }); await reload(); }
     else if (a === 'cy-start') { await call('POST', `/cycle/${b.dataset.m}/start`, {}); await reload(); toast('🩸 Noté. Prends soin de toi 💜'); }
+    else if (a === 'cy-past') await pickPastStarts(Number(b.dataset.m));
+    else if (a === 'cy-prob') b.closest('.card').querySelector('.fc-cap').textContent = b.dataset.t;
     else if (a === 'cy-start-other') await pickStartDate(Number(b.dataset.m));
     else if (a === 'cy-flow') {
       const mid = Number(b.dataset.m); const c = C.data.cycles.find((x) => x && x.member_id === mid);
@@ -436,7 +493,7 @@ export async function todayCard(box) {
   const todo = d.doses.filter((x) => x.status !== 'taken' && x.status !== 'skipped');
   const cyc = d.cycle;
   if (!d.doses.length && !cyc && !d.checkin) return;
-  const chip = (cyc ? `<a class="cy-chip" href="#/sante?t=cycle">${cyc.in_period ? `🩸 Règles · jour ${cyc.period_day}` : cyc.late ? `🌸 Retard de ${cyc.late} j` : `🌸 Jour ${cyc.day_of_cycle} · règles dans ${cyc.next_in} j`}</a>` : '')
+  const chip = (cyc ? `<a class="cy-chip" href="#/sante?t=cycle">${cyc.in_period ? `🩸 Règles · jour ${cyc.period_day}` : cyc.late ? `🌸 Retard de ${cyc.late} j` : `🌸 Jour ${cyc.day_of_cycle} · règles ${inDays(cyc)}`}</a>` : '')
     + (d.checkin ? `<a class="cy-chip ck-chip" href="#/sante?t=cycle&bilan=${d.checkin.member_id}">📝 Mon bilan du jour</a>` : '');
   const n = el(`<div class="banner care-banner"><span class="emo">💊</span><div style="flex:1;min-width:0">
     ${d.doses.length ? `<b>${todo.length ? `${todo.length} prise${todo.length > 1 ? 's' : ''} à faire` : 'Toutes les prises sont faites ✅'}</b>` : ''}

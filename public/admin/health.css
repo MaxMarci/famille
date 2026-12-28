@@ -149,6 +149,14 @@ input[type=range].trange { width: 100%; accent-color: var(--accent); height: 30p
 .lg.pred { box-shadow: inset 0 0 0 2px color-mix(in srgb, #e11d48 55%, transparent); }
 .lg.fert { background: color-mix(in srgb, #0ea5e9 30%, transparent); }
 .lg.sy { background: #a855f7; width: 7px; height: 7px; }
+.cal-d .pw { position: absolute; bottom: 3px; left: 28%; right: 28%; height: 3px; border-radius: 2px; background: #e11d48; }
+.cal-legend .lg.pw { background: #e11d48; height: 3px; border-radius: 2px; vertical-align: 3px; }
+.fc-bars { display: flex; gap: 2px; height: 110px; margin: 12px 0 6px; }
+.fc-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; padding: 0; border: 0;
+  background: none; color: var(--muted); font: inherit; font-size: .68rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.fc-bar i { display: block; width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: color-mix(in srgb, #e11d48 35%, var(--bg2)); }
+.fc-bar.core i { background: #e11d48; }
+.fc-bar:hover i, .fc-bar:focus-visible i { filter: brightness(1.15); }
 .cy-hist { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
 .ch-row { display: grid; grid-template-columns: 64px 1fr 40px; align-items: center; gap: 8px; }
 .ch-bar { height: 8px; background: var(--bg3); border-radius: 99px; overflow: hidden; }

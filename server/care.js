@@ -8,7 +8,7 @@
  *   alerte de stock (tâche « pharmacie » créée dans le Kanban) et d'ordonnance bientôt expirée.
  *
  * Cycle : jours de règles (intensité), symptômes, bilan du soir (énergie, moral, alimentation, sommeil, stress, douleurs)
- *   rappelé par notification à la personne concernée, prévision du prochain cycle (moyenne des 6 derniers),
+ *   rappelé par notification à la personne concernée, prévision du prochain cycle en probabilités par jour (cycle-forecast.js),
  *   notifications discrètes à la personne concernée seulement, option « privé » (visible par elle seule)
  *   et mise en avant des plats riches en fer dans le module Repas pendant les règles.
  *   Prévisions indicatives : ce n'est pas un moyen de contraception.
@@ -17,6 +17,7 @@ const express = require('express');
 const { db } = require('./db');
 const push = require('./push');
 const { toKey, addDays, daysBetween, pad } = require('./recurrence');
+const fc = require('./cycle-forecast');
 
 // ---------------------------------------------------------------- schéma
 db.exec(`
@@ -323,6 +324,27 @@ function guardCycle(mid, user) {
 
 const avg = (a) => (a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null);
 
+const MERGE_DAYS = 10; // du sang noté moins de 10 jours après le début appartient aux mêmes règles, pas à un nouveau cycle
+
+/**
+ * Fourchette des prochaines règles : 1 chance sur 2 (core) et 8 chances sur 10 (low → high), probabilité par jour.
+ * Recalculée chaque jour en tenant compte du fait que les règles ne sont pas encore arrivées.
+ */
+function forecast(lastStart, lengths, usual, today) {
+  const dist = fc.lengthDistribution(lengths, usual);
+  const expectedLen = fc.median(dist);
+  const usualRange = fc.range(dist, 0.8);
+  const elapsed = daysBetween(lastStart, today);
+  const left = fc.notBefore(dist, elapsed);
+  if (!left.size) return { expectedLen, maxLen: usualRange.to, nextLen: elapsed, out: null };
+  const wide = fc.range(left, 0.8); const core = fc.range(left, 0.5);
+  const at = (len) => addDays(lastStart, len);
+  const days = [...left].filter(([len]) => len >= wide.from && len <= wide.to).map(([len, p]) => ({ date: at(len), p: Math.round(p * 1000) / 1000 }));
+  const week = [...left].reduce((s, [len, p]) => s + (len < elapsed + 7 ? p : 0), 0);
+  return { expectedLen, maxLen: usualRange.to, nextLen: fc.median(left),
+    out: { low: at(wide.from), high: at(wide.to), core_low: at(core.from), core_high: at(core.to), week: Math.round(week * 100) / 100, days } };
+}
+
 /** Règles (jours ≥ « léger »), cycles, moyennes et prévisions. */
 function cycleInfo(mid, today = toKey(new Date())) {
   const p = profile(mid);
@@ -334,6 +356,7 @@ function cycleInfo(mid, today = toKey(new Date())) {
     if (d.flow < 2) continue;
     const last = periods.at(-1);
     if (last && daysBetween(last.end, d.date) <= 2) last.end = d.date;
+    else if (last && daysBetween(last.start, d.date) < MERGE_DAYS) { if (daysBetween(last.end, d.date) <= 4) last.end = d.date; }
     else periods.push({ start: d.date, end: d.date });
   }
   periods.forEach((x) => { x.len = daysBetween(x.start, x.end) + 1; });
@@ -345,8 +368,10 @@ function cycleInfo(mid, today = toKey(new Date())) {
   const yesterday = addDays(today, -1);
   const last = periods.at(-1) || null;
   const ongoing = last && last.end >= yesterday;
-  const validCycles = cycles.filter((c) => c.ok).slice(-6).map((c) => c.len);
-  const closed = periods.filter((x) => !(x === last && ongoing)).slice(-6).map((x) => x.len);
+  const okCycles = cycles.filter((c) => c.ok).map((c) => c.len);
+  const validCycles = okCycles.slice(-6);
+  // un seul jour noté = seule la date de début a été saisie, on ne connaît pas la durée
+  const closed = periods.filter((x) => !(x === last && ongoing) && x.len > 1).slice(-6).map((x) => x.len);
   const avgCycle = avg(validCycles) || p.cycle_len;
   const avgPeriod = avg(closed) || p.period_len;
 
@@ -364,14 +389,19 @@ function cycleInfo(mid, today = toKey(new Date())) {
     avg_cycle: avgCycle, avg_period: avgPeriod, n_cycles: validCycles.length, from_history: validCycles.length > 0,
     today, in_period: inPeriod, period_day: inPeriod && last ? daysBetween(last.start, today) + 1 : null,
     day_of_cycle: last ? daysBetween(last.start, today) + 1 : null,
-    next_start: null, next_in: null, late: 0, predicted: [], ovulation: null, fertile: null,
+    next_start: null, next_in: null, expected_start: null, overdue: 0, late: 0, forecast: null, predicted: [], ovulation: null, fertile: null,
   };
   if (!last) return out;
-  let next = addDays(last.start, avgCycle);
-  if (inPeriod && next <= today) next = addDays(today, avgCycle - out.period_day + 1);
-  out.next_start = next;
+  const f = forecast(last.start, okCycles, p.cycle_len, today);
+  const next = addDays(last.start, f.nextLen);
+  out.forecast = f.out;
+  out.next_start = next;                                   // date la plus probable à ce jour
   out.next_in = daysBetween(today, next);
-  if (out.next_in < 0 && !inPeriod) out.late = -out.next_in;
+  out.expected_start = addDays(last.start, f.expectedLen); // date prévue au départ, sans tenir compte de l'attente
+  if (!inPeriod) {
+    out.overdue = Math.max(0, daysBetween(out.expected_start, today));
+    if (today > addDays(last.start, f.maxLen)) out.late = out.overdue; // « retard » seulement une fois la fourchette dépassée
+  }
   // prévisions : prochaine(s) règles sur ~3 cycles
   let s = out.late ? today : next;
   if (inPeriod) {
@@ -379,11 +409,11 @@ function cycleInfo(mid, today = toKey(new Date())) {
   }
   for (let i = 0; i < 3; i++) {
     out.predicted.push({ start: s, end: addDays(s, avgPeriod - 1) });
-    s = addDays(s, avgCycle);
+    s = addDays(s, f.expectedLen);
   }
   if (p.fertility && !out.late) {
-    let ov = addDays(next, -14);
-    if (ov < addDays(today, -1)) ov = addDays(next, avgCycle - 14); // déjà passée : celle du cycle suivant
+    let ov = addDays(out.expected_start, -14);
+    if (ov < addDays(today, -1)) ov = addDays(next, f.expectedLen - 14); // déjà passée : celle du cycle suivant
     out.ovulation = ov;
     out.fertile = { start: addDays(ov, -5), end: addDays(ov, 1) };
   }
@@ -519,7 +549,7 @@ router.get('/today', wrap((req) => {
   return {
     doses: dosesOn(today, mine),
     cycle: c && c.periods.length ? { member_id: c.member_id, in_period: c.in_period, period_day: c.period_day, day_of_cycle: c.day_of_cycle,
-      next_start: c.next_start, next_in: c.next_in, late: c.late } : null,
+      next_start: c.next_start, next_in: c.next_in, late: c.late, low: c.forecast?.low, high: c.forecast?.high } : null,
     // bilan du soir pas encore rempli (affiché à partir de l'heure du rappel)
     checkin: p && p.checkin && hm(new Date()) >= p.checkin_time
       && !db.prepare('SELECT 1 FROM cycle_checkins WHERE member_id = ? AND date = ?').get(p.member_id, today) ? { member_id: p.member_id } : null,
@@ -630,6 +660,17 @@ router.post('/cycle/:mid/start', wrap((req) => {
   const date = dateOrNull((req.body || {}).date) || toKey(new Date());
   if (date > toKey(new Date())) bad('On ne note pas un jour futur');
   startPeriod(p.member_id, date, req.user.email);
+  broadcast('care', req.user.email);
+  return cycleInfo(p.member_id);
+}));
+
+/** Reprise d'historique : plusieurs débuts de règles passés. */
+router.post('/cycle/:mid/starts', wrap((req) => {
+  const p = guardCycle(req.params.mid, req.user);
+  const dates = Array.isArray(req.body?.dates) ? req.body.dates.slice(0, 60).map((d) => dateOrNull(d) || bad('Date requise')) : [];
+  if (!dates.length) bad('Ajoute au moins une date');
+  if (dates.some((d) => d > toKey(new Date()))) bad('On ne note pas un jour futur');
+  db.transaction(() => { for (const d of dates) startPeriod(p.member_id, d, req.user.email); })();
   broadcast('care', req.user.email);
   return cycleInfo(p.member_id);
 }));
@@ -768,10 +809,11 @@ async function tick(now = new Date()) {
       if (!emails.length) continue;
       const c = cycleInfo(p.member_id, today);
       if (!c || !c.periods.length || c.in_period) continue;
-      if (c.next_in === 2 && once(`care|cycle|soon|${p.member_id}|${c.next_start}`)) {
-        await notify('cycle', emails, { title: '🌸 Règles prévues dans 2 jours', body: `Vers le ${fmtDate(c.next_start)}. Prévision indicative.`,
+      if (c.next_in === 2 && once(`care|cycle|soon|${p.member_id}|${c.periods.at(-1).start}`)) {
+        await notify('cycle', emails, { title: '🌸 Règles prévues dans 2 jours environ',
+          body: `Probables entre le ${fmtDate(c.forecast.low)} et le ${fmtDate(c.forecast.high)}. Prévision indicative.`,
           tag: `care-cycle-${p.member_id}`, url: '/#/sante?t=cycle' }, { now });
-      } else if (c.late === 2 && once(`care|cycle|late|${p.member_id}|${c.next_start}`)) {
+      } else if (c.overdue === 2 && once(`care|cycle|late|${p.member_id}|${c.periods.at(-1).start}`)) {
         await notify('cycle', emails, { title: '🌸 Tes règles ont commencé ?', body: 'Touche « Oui » pour les noter, sinon rien à faire.',
           tag: `care-cycle-${p.member_id}`, url: '/#/sante?t=cycle',
           actions: [{ action: 'period-start', title: '🩸 Oui, aujourd\'hui' }], care: { member_id: p.member_id } }, { now });

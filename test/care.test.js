@@ -86,6 +86,48 @@ test('cycle : spotting ignoré, une journée sans saisie ne coupe pas les règle
   assert.equal(c.avg_cycle, 28); // valeur par défaut, pas encore d'historique
 });
 
+test('cycle : fourchette de probabilités, lissage et attente', () => {
+  const m = db.prepare('INSERT INTO members (name, role) VALUES (?, ?)').run('Fourchette', 'parent').lastInsertRowid;
+  db.prepare('INSERT INTO cycle_profiles (member_id) VALUES (?)').run(m);
+  for (const k of ['2026-10-12', '2026-11-17', '2026-12-17']) care.startPeriod(m, k, 'x');
+  const c = care.cycleInfo(m, '2026-12-28');
+  assert.deepEqual(c.cycles.map((x) => x.len), [36, 30]);
+  assert.equal(c.avg_period, 5); // débuts seuls : la durée des règles reste celle du profil
+  const f = c.forecast;
+  assert.ok(f.low < f.core_low && f.core_low <= c.next_start && c.next_start <= f.core_high && f.core_high < f.high);
+  const p = f.days.reduce((s, d) => s + d.p, 0);
+  assert.ok(p >= 0.79 && p < 0.9, `probabilité ${p}`);
+  assert.ok(c.next_start > '2027-01-14' && c.next_start < '2027-01-20');
+  // dans la fourchette mais après la date centrale : pas de « retard », et la prévision ne reste pas dans le passé
+  const wait = care.cycleInfo(m, addDays(c.expected_start, 2));
+  assert.equal(wait.late, 0);
+  assert.equal(wait.overdue, 2);
+  assert.ok(wait.next_start >= wait.today && wait.forecast.low >= wait.today);
+  assert.ok(care.cycleInfo(m, addDays(f.high, 1)).late > 0);
+  assert.equal(care.cycleInfo(m, addDays('2026-12-17', 200)).forecast, null); // suivi abandonné : plus de fourchette
+});
+
+test('prévision : un cycle atypique pèse peu, la régularité resserre la fourchette', () => {
+  const fc = require('../server/cycle-forecast');
+  const width = (l) => { const r = fc.range(fc.lengthDistribution(l, 28), 0.8); return r.to - r.from; };
+  const regular = [28, 28, 29, 28, 27, 28];
+  assert.ok(fc.median(fc.lengthDistribution([...regular, 38], 28)) <= 30);
+  assert.ok(width(regular) < width([28, 38]));
+  assert.ok(width(regular) < width([25, 34, 27, 38, 29, 33]));
+  assert.equal(fc.median(fc.lengthDistribution([35, 35, 35, 35, 35, 35], 28)), 34);
+});
+
+test('cycle : un oubli de saisie au milieu des règles ne crée pas un faux cycle', () => {
+  const m = db.prepare('INSERT INTO members (name, role) VALUES (?, ?)').run('Trou', 'parent').lastInsertRowid;
+  db.prepare('INSERT INTO cycle_profiles (member_id) VALUES (?)').run(m);
+  care.startPeriod(m, '2026-11-01', 'x');
+  care.saveDay(m, '2026-11-05', { flow: 2 }, 'x');
+  care.startPeriod(m, '2026-11-30', 'x');
+  const c = care.cycleInfo(m, '2026-12-10');
+  assert.deepEqual(c.periods.map((x) => [x.start, x.len]), [['2026-11-01', 5], ['2026-11-30', 1]]);
+  assert.deepEqual(c.cycles.map((x) => x.len), [29]);
+});
+
 test('cycle privé : seul le membre concerné voit le détail', () => {
   db.prepare('UPDATE cycle_profiles SET private = 1 WHERE member_id = ?').run(maman);
   assert.equal(care.cycleFor(maman, { member_id: maman }).hidden, undefined);

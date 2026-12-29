@@ -18,6 +18,7 @@ const activity = require('./activity');
 const nutrition = require('./nutrition');
 const notify = require('./notify');
 const expenses = require('./expenses');
+const budget = require('./budget');
 expenses.setBroadcast(health.broadcast);
 activity.setBroadcast(health.broadcast);
 
@@ -201,6 +202,7 @@ api.use('/nutrition', nutrition.router);
 
 // ---------- dépenses (tickets CB, scan OCR, pointage) ----------
 api.use('/expenses', expenses.router);
+api.use('/budget', budget.router);
 
 api.get('/users', wrap(() => db.prepare('SELECT email, name, picture, member_id, last_login FROM users').all()));
 api.put('/users/:email', wrap((req) => {

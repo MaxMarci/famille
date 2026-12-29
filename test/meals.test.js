@@ -56,6 +56,67 @@ test('ajout à la liste : fusion avec un article identique', () => {
   assert.equal(rows[1].shelf, 'Divers');
 });
 
+const store = (n) => db.prepare('SELECT * FROM stores WHERE name = ?').get(n);
+const items = (list) => db.prepare('SELECT * FROM shopping_items WHERE list_id = ? ORDER BY id').all(list);
+/** Appelle une route du module comme le ferait l'appli */
+function http(method, url, body = {}) {
+  let out; let status = 200;
+  const res = { status(c) { status = c; return res; }, json(j) { out = j; res.headersSent = true; } };
+  meals.router.handle({ method, url, originalUrl: url, body, query: {}, user: { email: 'a@x' } }, res, (e) => { throw e || new Error(`route absente : ${url}`); });
+  return { status, body: out };
+}
+
+test('magasins : rayon par défaut, puis dernier choix retenu', () => {
+  const [first] = db.prepare('SELECT * FROM shopping_lists').all();
+  assert.equal(first.name, 'Courses');
+  assert.deepEqual(items(first.id).map((x) => x.store_id), [store('Grand Frais').id, store('Carrefour').id]); // carotte, liquide vaisselle
+  const tomate = http('POST', '/shopping', { name: 'Tomate' }).body.item;
+  assert.equal(tomate.store_id, store('Grand Frais').id);
+  http('PUT', `/shopping/${tomate.id}`, { store_id: store('Carrefour').id });
+  http('DELETE', `/shopping/${tomate.id}`);
+  const again = http('POST', '/shopping', { name: 'tomates', qty: 2 }).body.item;
+  assert.equal(again.store_id, store('Carrefour').id);
+  // même article demandé dans l'autre magasin : ligne à part
+  const other = http('POST', '/shopping', { name: 'tomate', store_id: store('Grand Frais').id }).body.item;
+  assert.notEqual(other.id, again.id);
+  // changer les rayons d'un magasin déplace les articles, sauf ceux placés à la main ; un rayon n'a qu'un magasin
+  http('PUT', `/stores/${store('Carrefour').id}`, { shelves: ['Fruits & légumes'] });
+  assert.equal(store('Grand Frais').shelves, '[]');
+  const by = Object.fromEntries(items(first.id).map((x) => [x.id, x]));
+  assert.equal(by[other.id].store_id, store('Grand Frais').id);
+  assert.equal(items(first.id)[0].store_id, store('Carrefour').id);
+  assert.equal(items(first.id)[1].store_id, null); // plus de magasin pour « Divers »
+  assert.equal(http('POST', '/stores', { name: 'grand frais' }).status, 400);
+  assert.equal(http('GET', '/state').body.stores.length, 2);
+});
+
+test('plusieurs listes : séparées, fin de courses limitée à la liste et au magasin', () => {
+  const [first] = db.prepare('SELECT * FROM shopping_lists').all();
+  assert.equal(http('DELETE', `/shopping/lists/${first.id}`).status, 400); // dernière liste
+  assert.equal(http('POST', '/shopping/lists', { name: ' ' }).status, 400);
+  const party = http('POST', '/shopping/lists', { name: 'Anniversaire', emoji: '🎂', by_store: false }).body;
+  const c = http('POST', '/shopping', { name: 'Carotte', list_id: party.id }).body.item;
+  assert.equal(c.list_id, party.id); assert.equal(c.store_id, null); // pas fusionnée avec l'autre liste, pas de magasin
+  // tout est coché ; on ne termine que Grand Frais (et « n'importe où ») dans la première liste
+  db.prepare('UPDATE shopping_items SET checked = 1').run();
+  const r = http('POST', '/shopping/done', { list_id: first.id, store_id: store('Grand Frais').id }).body;
+  assert.equal(r.removed, 2);
+  assert.ok(items(first.id).every((x) => x.store_id === store('Carrefour').id));
+  assert.equal(items(party.id).length, 1);
+  http('PUT', `/shopping/lists/${party.id}`, { name: 'Goûter', by_store: true });
+  assert.equal(db.prepare('SELECT name FROM shopping_lists WHERE id = ?').get(party.id).name, 'Goûter');
+  // déplacer un article, puis supprimer la liste avec le reste
+  http('PUT', `/shopping/${c.id}`, { list_id: first.id });
+  assert.equal(items(party.id).length, 0);
+  http('POST', '/shopping', { name: 'Bougies', list_id: party.id });
+  assert.equal(http('DELETE', `/shopping/lists/${party.id}`).status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM shopping_items WHERE name = 'Bougies'").get().n, 0);
+  // supprimer un magasin garde ses articles
+  const n = items(first.id).length;
+  http('DELETE', `/stores/${store('Carrefour').id}`);
+  assert.equal(items(first.id).length, n);
+});
+
 test('nom lisible et intégrations', () => {
   const p = db.prepare("SELECT * FROM meal_plan WHERE date = '2026-11-18'").get();
   assert.equal(meals.describe(p).title, 'Filet de poulet, spaghetti & poireau');

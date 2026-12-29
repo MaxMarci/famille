@@ -148,6 +148,7 @@ async function boot() {
     } catch { /* hors ligne */ }
   };
   window.addEventListener('hashchange', shopCount);
+  document.addEventListener('shopping-changed', shopCount);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shopCount(); });
   shopCount();
   render();

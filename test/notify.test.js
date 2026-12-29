@@ -115,6 +115,19 @@ test('liste de courses : modifications regroupées en une notification', async (
   assert.equal(sent.length, 0);
 });
 
+test('plusieurs listes : la notification nomme la liste et l\'ouvre', async () => {
+  const id = db.prepare("INSERT INTO shopping_lists(name, by_store) VALUES ('Pharmacie', 0)").run().lastInsertRowid;
+  db.prepare("INSERT INTO shopping_items(name, list_id) VALUES ('pansements', ?)").run(id);
+  reset();
+  notify.events.shopping(MAMAN, 'add', ['pansements'], id);
+  await wait(120);
+  assert.match(sent[0].body, /Pansements · 1 article à acheter · Pharmacie/); assert.equal(sent[0].url, `/#/repas?t=courses&l=${id}`);
+  reset();
+  await notify.events.shoppingDone(MAMAN, 4, id, db.prepare("SELECT id FROM stores WHERE name = 'Grand Frais'").get().id);
+  assert.match(sent[0].title, /Grand Frais/);
+  db.prepare('DELETE FROM shopping_lists WHERE id = ?').run(id);
+});
+
 test('nouvelle tâche : par défaut seulement celles qui me sont attribuées', async () => {
   reset();
   await notify.events.taskNew(MAMAN, { id: 1, title: 'Appeler le garage', member_ids: JSON.stringify([parents[0]]) });

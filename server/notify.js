@@ -260,6 +260,19 @@ const listNames = (names, max = 5) => {
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Liste concernée : son nom n'est cité que s'il y en a plusieurs. ids : listes touchées (undefined = inconnue). */
+function shoppingScope(ids) {
+  const lists = db.prepare('SELECT id, name FROM shopping_lists').all();
+  const uniq = [...new Set(ids)];
+  const list = lists.length > 1 && uniq.length === 1 ? lists.find((l) => l.id === uniq[0]) : null;
+  return {
+    label: list ? ` · ${list.name}` : '',
+    left: list ? db.prepare('SELECT COUNT(*) AS n FROM shopping_items WHERE checked = 0 AND list_id = ?').get(list.id).n
+      : db.prepare('SELECT COUNT(*) AS n FROM shopping_items WHERE checked = 0').get().n,
+    url: `/#/repas?t=courses${list ? `&l=${list.id}` : ''}`,
+  };
+}
+
 const events = {
   async temperature(actor, t) {
     const m = memberRow(t.member_id);
@@ -293,12 +306,12 @@ const events = {
       tag: `fam-care-${t.id}`, url: '/#/sante?t=traitements',
     }, { actor, member_ids: [m.id] });
   },
-  /** kind : add | check | uncheck | remove ; names : articles concernés */
-  shopping(actor, kind, names) {
-    group('fam_shopping', actor, { kind, names }, async (evs) => {
+  /** kind : add | check | uncheck | remove ; names : articles concernés ; list : liste touchée */
+  shopping(actor, kind, names, list) {
+    group('fam_shopping', actor, { kind, names, list }, async (evs) => {
       const by = (k) => evs.filter((e) => e.kind === k).flatMap((e) => e.names);
       const added = by('add'); const removed = by('remove'); const checked = by('check');
-      const left = db.prepare('SELECT COUNT(*) AS n FROM shopping_items WHERE checked = 0').get().n;
+      const { left, label, url } = shoppingScope(evs.map((e) => e.list));
       const who = nameOf(actor);
       const build = (all) => {
         const parts = [];
@@ -310,7 +323,7 @@ const events = {
           ? `🛒 ${who} a ajouté ${added.length > 1 ? `${added.length} articles` : `« ${added[0]} »`}`
           : `🛒 ${who} a modifié la liste : ${parts.join(', ')}`;
         const names = added.length ? listNames(added) : listNames([...removed, ...checked]);
-        return { title, body: `${cap(names)} · ${left} article${left > 1 ? 's' : ''} à acheter`, tag: 'fam-shopping', url: '/#/repas?t=courses' };
+        return { title, body: `${cap(names)} · ${left} article${left > 1 ? 's' : ''} à acheter${label}`, tag: 'fam-shopping', url };
       };
       const pAdd = build(false); const pAll = build(true);
       for (const email of users().map((u) => u.email)) {
@@ -321,21 +334,23 @@ const events = {
       }
     });
   },
-  async shoppingDone(actor, count) {
+  async shoppingDone(actor, count, list, store) {
     if (!count) return;
+    const { label, url } = shoppingScope([list]);
+    const shop = store && db.prepare('SELECT name FROM stores WHERE id = ?').get(store);
     await send('fam_shopping_done', 'parents', {
-      title: `🧾 Courses faites par ${nameOf(actor)}`,
-      body: `${count} article${count > 1 ? 's' : ''} acheté${count > 1 ? 's' : ''} et retiré${count > 1 ? 's' : ''} de la liste`,
-      tag: 'fam-shopping', url: '/#/repas?t=courses',
+      title: `🧾 Courses faites par ${nameOf(actor)}${shop ? ` · ${shop.name}` : ''}`,
+      body: `${count} article${count > 1 ? 's' : ''} acheté${count > 1 ? 's' : ''} et retiré${count > 1 ? 's' : ''} de la liste${label}`,
+      tag: 'fam-shopping', url,
     }, { actor });
   },
-  async shoppingFromMenus(actor, count) {
-    group('fam_shopping', actor, { kind: 'add', names: [`${count} articles des menus`] }, async () => {
-      const left = db.prepare('SELECT COUNT(*) AS n FROM shopping_items WHERE checked = 0').get().n;
+  async shoppingFromMenus(actor, count, list) {
+    group('fam_shopping', actor, { kind: 'add', names: [`${count} articles des menus`], list }, async () => {
+      const { left, label, url } = shoppingScope([list]);
       await send('fam_shopping', 'parents', {
         title: `🛒 ${nameOf(actor)} a préparé la liste depuis les menus`,
-        body: `${count} article${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} · ${left} à acheter`,
-        tag: 'fam-shopping', url: '/#/repas?t=courses',
+        body: `${count} article${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} · ${left} à acheter${label}`,
+        tag: 'fam-shopping', url,
       }, { actor });
     });
   },

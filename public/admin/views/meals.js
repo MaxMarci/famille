@@ -1,5 +1,5 @@
 // 🍽️ Repas & menus — idées de repas, menus de la semaine, modèles, liste de courses, placard
-import { state, el, esc, modal, confirmBox, toast, todayKey, addDays, mondayOf, fromKey, fmtDay, EMOJIS, undoToast } from '../core.js';
+import { state, el, esc, modal, confirmBox, toast, todayKey, addDays, mondayOf, fromKey, fmtDay, EMOJIS, undoToast, emojiField, showActiveChip } from '../core.js';
 
 // ------------------------------------------------------------------ état (survit aux changements d'onglet)
 const M = {
@@ -10,7 +10,11 @@ const M = {
   ideas: null,          // suggestions affichées dans « Idées »
   rk: new Map(),        // ordre aléatoire stable par session (rotation)
   showChecked: false,
+  list: readLS('courses_liste', null),   // liste affichée, gardée sur ce téléphone
+  store: null,                           // magasin affiché (null = tout)
 };
+// le magasin choisi survit à une fermeture de l'appli pendant les courses, pas jusqu'à la semaine suivante
+{ const s = readLS('courses_magasin', null); if (s && Date.now() - s.at < 3 * 3600e3) M.store = s.id; }
 function readLS(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
 const saveFilters = () => localStorage.setItem('repas_filters', JSON.stringify(M.filters));
 const saveCache = () => { try { localStorage.setItem('repas_cache', JSON.stringify(M.data)); } catch { /* quota */ } };
@@ -50,6 +54,18 @@ function ironBanner(from, to) {
     <div class="small muted">${names.length ? `Règles de ${esc(names.join(' et '))} · ` : ''}${esc(range)}</div></div>
     <button class="btn small" data-act="ftag-fer">Voir les idées</button></div>`;
 }
+const lists = () => M.data.lists || [];
+const stores = () => M.data.stores || [];
+const storeById = (id) => stores().find((s) => s.id === id);
+const curList = () => lists().find((l) => l.id === M.list) || lists()[0] || { name: 'Courses', emoji: '🛒', by_store: false };
+const listItems = (l = curList()) => M.data.shopping.filter((x) => x.list_id === l.id);
+const hasStores = (l) => !!l?.by_store && stores().length > 0;
+const curStore = () => (hasStores(curList()) ? storeById(M.store) : null) || null;
+/** Articles à l'écran : ceux du magasin choisi et ceux qu'on trouve n'importe où. */
+const visibleItems = () => { const s = curStore(); return listItems().filter((x) => !s || x.store_id == null || x.store_id === s.id); };
+function showList(id) { M.list = id; localStorage.setItem('courses_liste', JSON.stringify(id)); }
+function showStore(id) { M.store = id; localStorage.setItem('courses_magasin', JSON.stringify({ id, at: Date.now() })); }
+const STORE_COLORS = ['#3b82f6', '#16a34a', '#e11d48', '#f59e0b', '#8b5cf6', '#0d9488', '#ec4899', '#64748b'];
 const pantryHas = (fid) => M.data.pantry.some((p) => p.food_id === fid);
 const planOf = (k, slot) => M.data.plan.find((p) => p.date === k && p.slot === slot);
 const fmtNum = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
@@ -88,6 +104,7 @@ async function loadState() {
   M.data = await call('GET', '/state');
   saveCache();
   rerender();
+  document.dispatchEvent(new Event('shopping-changed')); // pastille du menu
 }
 
 /** Appui court / appui long sur les éléments [data-press] d'un conteneur. */
@@ -304,6 +321,10 @@ export default async function meals(view) {
   const tab = () => params().get('t') || 'semaine';
   if (params().get('d')) M.weekStart = mondayOf(params().get('d'));
   M.weekStart = M.weekStart || mondayOf(todayKey());
+  if (params().get('l')) { // ouverte depuis une notification : tout de la liste concernée
+    showList(Number(params().get('l'))); showStore(null);
+    history.replaceState(history.state, '', '#/repas?t=courses');
+  }
   rerender = () => { if (!document.querySelector('.modal-back')) draw(); };
   pickFoodRef = pickFood;
 
@@ -315,10 +336,11 @@ export default async function meals(view) {
     if (!M.data) return;
     const t = tab();
     const scroll = window.scrollY;
+    const typed = keepTyping();
     const nShop = M.data.shopping.filter((s) => !s.checked).length;
     const tabs = [['semaine', '📅', 'Semaine'], ['idees', '💡', 'Idées'], ['courses', '🛒', `Courses${nShop ? ` <b class="cnt">${nShop}</b>` : ''}`], ['placard', '🏠', 'Placard'], ['reglages', '⚙️', '']];
     view.innerHTML = `<div class="meals">
-      <div class="page-head"><div><h1>${t === 'courses' ? '🛒 Courses' : '🍽️ Repas'}</h1><div class="muted small">${t === 'courses' ? 'Liste partagée, mise à jour en direct' : t === 'placard' ? 'Ce qu\'on a déjà à la maison' : 'On ne sait jamais quoi cuisiner… plus maintenant !'}</div></div></div>
+      ${t === 'courses' ? listBarHTML() : `<div class="page-head"><div><h1>🍽️ Repas</h1><div class="muted small">${t === 'placard' ? 'Ce qu\'on a déjà à la maison' : 'On ne sait jamais quoi cuisiner… plus maintenant !'}</div></div></div>`}
       <nav class="m-tabs">${tabs.map(([k, i, l]) => `<a href="#/repas?t=${k}" class="${t === k ? 'on' : ''}" ${l ? '' : 'aria-label="Réglages"'}><span>${i}</span>${l ? `<span class="tl">${l}</span>` : ''}</a>`).join('')}</nav>
       <div class="m-body">${t === 'idees' ? viewIdeas() : t === 'courses' ? viewShopping() : t === 'placard' ? viewPantry() : t === 'reglages' ? viewSettings() : viewWeek()}</div></div>`;
     const same = draw.last === location.hash;
@@ -330,6 +352,19 @@ export default async function meals(view) {
     }
     draw.last = location.hash;
     if (t === 'courses' || t === 'placard') view.querySelector('.add-bar input')?.setAttribute('autocomplete', 'off');
+    if (same) typed?.();
+    showActiveChip(view);
+  }
+  /** Une mise à jour de l'autre parent ne doit pas effacer l'article en cours de saisie. */
+  function keepTyping() {
+    const f = view.querySelector('.add-bar'); if (!f) return null;
+    const { n, q } = f.elements; const vals = [n.value, q.value]; const focused = [n, q].find((x) => x === document.activeElement)?.name;
+    if (!vals.some(Boolean) && !focused) return null;
+    return () => {
+      const g = view.querySelector('.add-bar'); if (!g) return;
+      [g.elements.n.value, g.elements.q.value] = vals;
+      if (focused) g.elements[focused].focus({ preventScroll: true });
+    };
   }
 
   // ================================================================ SEMAINE
@@ -478,42 +513,78 @@ export default async function meals(view) {
   }
 
   // ================================================================ COURSES
+  /** Les listes, à la place du titre : un appui pour changer, un appui sur la liste ouverte pour la régler. */
+  function listBarHTML() {
+    const cur = curList();
+    return `<h1 class="sr-only">Courses : ${esc(cur.name)}</h1><div class="l-bar"><div class="chips chips-scroll" role="group" aria-label="Mes listes">${lists().map((l) => {
+      const n = listItems(l).filter((x) => !x.checked).length; const on = l.id === cur.id;
+      return `<button class="l-tab ${on ? 'on' : ''}" data-act="${on ? 'list-edit' : 'list'}" data-id="${l.id}" ${on ? `aria-current="true" aria-label="${esc(l.name)} : renommer ou régler cette liste"` : ''}>
+        <span class="le">${esc(l.emoji)}</span><span class="ellipsis">${esc(l.name)}</span>${on ? '<span class="lm" aria-hidden="true">✏️</span>' : n ? `<b class="ln">${n}</b>` : ''}</button>`;
+    }).join('')}</div><button class="btn small" data-act="list-new" aria-label="Nouvelle liste">＋${lists().length > 1 ? '' : ' Liste'}</button></div>`;
+  }
+  function storeBarHTML() {
+    if (!curList().by_store) return '';
+    if (!stores().length) return '<div class="st-bar"><button class="btn small" data-act="stores">🏬 Ajouter mes magasins</button></div>';
+    const todo = listItems().filter((x) => !x.checked); const cur = curStore();
+    const tab = (id, emo, name, n, c) => `<button class="st-tab ${(cur?.id ?? null) === id ? 'on' : ''}" aria-pressed="${(cur?.id ?? null) === id}" data-act="store" data-id="${id ?? ''}" ${c ? `style="--c:${esc(c)}"` : ''}>
+      ${emo ? `<span aria-hidden="true">${esc(emo)}</span>` : ''}<span class="ellipsis">${esc(name)}</span><b>${n}</b></button>`;
+    return `<div class="st-bar"><div class="chips chips-scroll" role="group" aria-label="Magasin">${tab(null, '', 'Tout', todo.length)}${stores().map((s) =>
+      tab(s.id, s.emoji, s.name, todo.filter((x) => x.store_id === s.id).length, s.color)).join('')}</div>
+      <button class="icon-btn" data-act="stores" aria-label="Régler mes magasins">⚙️</button></div>`;
+  }
+  /** Articles regroupés par rayon, dans l'ordre des rayons */
+  function shelvesHTML(items) {
+    const known = [...M.data.shelves, ['Divers', '🛒']].filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i);
+    const section = (emo, name, list) => (list.length ? `<section class="shelf"><h3>${emo} ${esc(name)}</h3>${list.map(shopRow).join('')}</section>` : '');
+    return known.map(([sh, emo]) => section(emo, sh, items.filter((x) => (x.shelf || 'Divers') === sh))).join('')
+      + section('🛒', 'Autres', items.filter((x) => x.shelf && !known.some(([s]) => s === x.shelf)));
+  }
   function viewShopping() {
-    const items = M.data.shopping;
+    const L = curList(); const S = curStore();
+    const items = visibleItems();
     const todo = items.filter((x) => !x.checked); const done = items.filter((x) => x.checked);
     const lg = M.data.settings.last_generated;
-    let h = `${addBarHTML('shop')}
+    let h = `${storeBarHTML()}${addBarHTML('shop')}
       <div class="m-actions"><button class="btn primary" data-act="gen">✨ Depuis les menus</button>
         ${todo.length ? '<button class="btn" data-act="share">📤 Partager</button>' : ''}</div>
-      ${lg ? `<div class="small muted" style="margin:-4px 0 10px">Dernière génération : semaine du ${esc(fmtDay(lg.from, { day: 'numeric', month: 'short' }))}</div>` : ''}`;
-    if (!todo.length) h += `<div class="empty card"><span class="big">🛒</span>La liste est vide.<br><span class="small">Ajoute un article ci-dessus ou génère-la depuis les menus.</span></div>`;
-    const shelves = M.data.shelves;
-    for (const [sh, emo] of [...shelves, ['Divers', '🛒']].filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i)) {
-      const list = todo.filter((x) => (x.shelf || 'Divers') === sh);
-      if (!list.length) continue;
-      h += `<section class="shelf"><h3>${emo} ${esc(sh)}</h3>${list.map(shopRow).join('')}</section>`;
+      ${lg && (lg.list_id ?? lists()[0]?.id) === L.id ? `<div class="small muted" style="margin:-4px 0 10px">Dernière génération : semaine du ${esc(fmtDay(lg.from, { day: 'numeric', month: 'short' }))}</div>` : ''}`;
+    if (!todo.length) {
+      const place = S ? ` chez ${S.name}` : '';
+      h += done.length
+        ? `<div class="empty card"><span class="big">🎉</span>Tout est dans le caddie${esc(place)} !</div>`
+        : `<div class="empty card"><span class="big">${esc(S?.emoji || L.emoji)}</span>${S ? `Rien à acheter${esc(place)}.` : 'La liste est vide.'}<br><span class="small">Ajoute un article ci-dessus ou génère-la depuis les menus.</span></div>`;
     }
-    const others = todo.filter((x) => !shelves.some(([s]) => s === (x.shelf || 'Divers')) && x.shelf !== 'Divers');
-    if (others.length) h += `<section class="shelf"><h3>🛒 Autres</h3>${others.map(shopRow).join('')}</section>`;
+    const anywhere = todo.filter((x) => !storeById(x.store_id));
+    const block = (emo, name, list, c = 'var(--muted)', id = '') => (list.length ? `<div class="st-block" style="--c:${esc(c)}">
+      <h2 class="st-head">${id ? `<button data-act="store" data-id="${id}" aria-label="N'afficher que ${esc(name)}">` : '<span>'}${esc(emo)} ${esc(name)} <b>${list.length}</b>${id ? '<i aria-hidden="true">›</i></button>' : '</span>'}</h2>${shelvesHTML(list)}</div>` : '');
+    if (!hasStores(L)) h += shelvesHTML(todo);
+    else if (S) h += shelvesHTML(todo.filter((x) => x.store_id === S.id)) + block('📍', 'N\'importe où', anywhere);
+    else h += stores().map((s) => block(s.emoji, s.name, todo.filter((x) => x.store_id === s.id), s.color, s.id)).join('') + block('📍', 'N\'importe où', anywhere);
     if (done.length) {
-      h += `<section class="shelf done"><h3 class="row"><button class="link-btn" data-act="toggle-done">${M.showChecked ? '▾' : '▸'} ✅ Dans le caddie (${done.length})</button></h3>
+      h += `<section class="shelf done"><h3 class="row"><button class="link-btn" data-act="toggle-done" aria-expanded="${M.showChecked}">${M.showChecked ? '▾' : '▸'} ✅ Dans le caddie (${done.length})</button></h3>
         ${M.showChecked ? done.map(shopRow).join('') : ''}
         <div class="m-actions"><button class="btn" data-act="done-pantry">🏠 Ranger au placard</button><button class="btn ghost" data-act="done-clear">🗑️ Retirer de la liste</button></div></section>`;
+    }
+    if (S && !todo.length) { // magasin terminé : au suivant
+      h += `<div class="next-stores">${stores().filter((s) => s !== S).map((s) => [s, listItems().filter((x) => !x.checked && x.store_id === s.id).length]).filter(([, n]) => n)
+        .map(([s, n]) => `<button class="btn" data-act="store" data-id="${s.id}">${esc(s.emoji)} Encore ${n} article${n > 1 ? 's' : ''} chez ${esc(s.name)} ›</button>`).join('')}</div>`;
     }
     return h;
   }
   function shopRow(x) {
+    const s = storeById(x.store_id);
     return `<div class="s-row ${x.checked ? 'checked' : ''}" data-id="${x.id}">
-      <button class="tick" data-act="shop-check" data-id="${x.id}" aria-label="Cocher">${x.checked ? '✓' : ''}</button>
+      <button class="tick" data-act="shop-check" data-id="${x.id}" aria-label="${x.checked ? 'Décocher' : 'Cocher'} ${esc(x.name)}">${x.checked ? '✓' : ''}</button>
       <button class="s-main" data-act="shop-edit" data-id="${x.id}"><span class="se">${esc(x.emoji || '🛒')}</span>
         <span class="sn">${esc(x.name)}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span>
         ${x.qty != null ? `<span class="qty">${esc(fmtQty(x.qty, x.unit))}</span>` : ''}</button>
+      ${hasStores(curList()) && !x.checked ? `<button class="st-dot" style="--c:${esc(s?.color || 'var(--muted)')}" data-act="shop-store" data-id="${x.id}" aria-label="${esc(x.name)} : ${esc(s?.name || 'n\'importe où')}, changer de magasin">${esc(s?.emoji || '📍')}</button>` : ''}
     </div>`;
   }
   function addBarHTML(kind) {
     const list = foods().map((f) => `<option value="${esc(f.name)}">`).join('');
     return `<form class="add-bar card" data-form="${kind}">
-      <input type="text" name="n" list="foods-dl" placeholder="${kind === 'shop' ? 'Ajouter : lait, pâtes, lessive…' : 'Ajouter au placard…'}" enterkeyhint="done" required>
+      <input type="text" name="n" list="foods-dl" placeholder="${kind !== 'shop' ? 'Ajouter au placard…' : curStore() ? `Chez ${esc(curStore().name)}…` : 'Ajouter…'}" enterkeyhint="done" required>
       <input type="text" name="q" inputmode="decimal" placeholder="Qté" class="qinput">
       <button class="btn primary" aria-label="Ajouter">＋</button>
       ${kind === 'pantry' ? `<div class="locs">${Object.entries(LOCS).map(([k, [e, l]]) => `<label class="chip"><input type="radio" name="loc" value="${k}" ${k === (localStorage.getItem('repas_loc') || 'placard') ? 'checked' : ''} hidden>${e} ${l}</label>`).join('')}</div>` : ''}
@@ -613,9 +684,15 @@ export default async function meals(view) {
         it.checked = !it.checked; draw(); if (it.checked && navigator.vibrate) navigator.vibrate(10);
         await call('PUT', `/shopping/${it.id}`, { checked: it.checked });
       } else if (a === 'shop-edit') await sheetShopItem(M.data.shopping.find((x) => x.id === Number(b.dataset.id)));
+      else if (a === 'shop-store') await sheetStoreOf(M.data.shopping.find((x) => x.id === Number(b.dataset.id)));
+      else if (a === 'list') { showList(Number(b.dataset.id)); M.showChecked = false; draw(); window.scrollTo(0, 0); }
+      else if (a === 'store') { showStore(b.dataset.id ? Number(b.dataset.id) : null); draw(); window.scrollTo(0, 0); }
+      else if (a === 'list-new') await sheetList();
+      else if (a === 'list-edit') await sheetList(curList());
+      else if (a === 'stores') await sheetStores();
       else if (a === 'toggle-done') { M.showChecked = !M.showChecked; draw(); }
       else if (a === 'done-pantry' || a === 'done-clear') {
-        const r = await call('POST', '/shopping/done', { toPantry: a === 'done-pantry' });
+        const r = await call('POST', '/shopping/done', { toPantry: a === 'done-pantry', list_id: curList().id, store_id: curStore()?.id });
         toast(a === 'done-pantry' ? `🏠 ${r.removed} article(s) rangé(s) au placard` : `${r.removed} article(s) retiré(s)`);
         await loadState();
       } else if (a === 'share') await shareList();
@@ -686,14 +763,22 @@ export default async function meals(view) {
     const mq = raw.match(/^([\d.,]+)\s*([a-zA-Zéèû]*)$/);
     let qty = mq ? Number(mq[1].replace(',', '.')) : null; let unit = mq && mq[2] ? mq[2].toLowerCase() : null;
     if (unit === 'kg') { qty *= 1000; unit = 'g'; } else if (unit === 'l') { qty *= 1000; unit = 'ml'; } else if (unit === 'cl') { qty *= 10; unit = 'ml'; }
-    const fd = foods().find((x) => norm(x.name) === norm(n));
+    const single = (v) => norm(v).trim().split(/\s+/).map((w) => (w.length > 3 ? w.replace(/[sx]$/, '') : w)).join(' '); // « tomates » = « Tomate »
+    const fd = foods().find((x) => norm(x.name) === norm(n)) || foods().find((x) => single(x.name) === single(n));
     if (qty != null && !unit) unit = fd ? (['g', 'ml'].includes(fd.unit) ? (qty >= 20 ? fd.unit : 'pièce') : fd.unit) : 'pièce';
     try {
-      if (f.dataset.form === 'shop') await call('POST', '/shopping', { name: n, qty, unit, food_id: fd?.id });
+      let where = '';
+      if (f.dataset.form === 'shop') {
+        const S = curStore();
+        const { item } = await call('POST', '/shopping', { name: n, qty, unit, food_id: fd?.id, list_id: curList().id, ...(S ? { store_id: S.id } : {}) });
+        const s = hasStores(curList()) && storeById(item.store_id);
+        where = s ? ` · ${s.emoji} ${s.name}` : '';
+      }
       else await call('POST', '/pantry', { name: n, qty, unit, food_id: fd?.id, location: f.elements.loc.value });
+      f.reset();
       await loadState();
       const input = view.querySelector('.add-bar input[name=n]'); if (input) input.focus();
-      toast(`${fd?.emoji || '✓'} ${n} ajouté`);
+      toast(`${fd?.emoji || '✓'} ${n} ajouté${where}`);
     } catch (e) { toast(e.message, true); }
   };
   async function saveSettings(patch) {
@@ -716,9 +801,13 @@ export default async function meals(view) {
     draw();
   }
   async function shareList() {
-    const todo = M.data.shopping.filter((x) => !x.checked);
-    const text = `🛒 Courses\n${todo.map((x) => `☐ ${x.name}${x.qty != null ? ` (${fmtQty(x.qty, x.unit).replace('× ', '')})` : ''}`).join('\n')}`;
-    if (navigator.share) { try { await navigator.share({ title: 'Liste de courses', text }); return; } catch { /* annulé */ } }
+    const L = curList(); const S = curStore();
+    const todo = visibleItems().filter((x) => !x.checked);
+    const line = (x) => `☐ ${x.name}${x.qty != null ? ` (${fmtQty(x.qty, x.unit).replace('× ', '')})` : ''}`;
+    const groups = !hasStores(L) || S ? [['', todo]]
+      : [...stores().map((s) => [`\n${s.emoji} ${s.name}\n`, todo.filter((x) => x.store_id === s.id)]), ['\n📍 N\'importe où\n', todo.filter((x) => !storeById(x.store_id))]];
+    const text = `${L.emoji} ${L.name}${S ? ` · ${S.name}` : ''}\n${groups.filter(([, g]) => g.length).map(([t, g]) => t + g.map(line).join('\n')).join('\n')}`;
+    if (navigator.share) { try { await navigator.share({ title: L.name, text }); return; } catch { /* annulé */ } }
     await navigator.clipboard.writeText(text); toast('Liste copiée 📋');
   }
 
@@ -735,7 +824,7 @@ export default async function meals(view) {
     if (!['meals', 'shopping', 'pantry'].includes(d.kind)) return;
     clearTimeout(reloadT);
     reloadT = setTimeout(() => loadState().catch(() => {}), 300);
-    if (d.by && d.by !== state.me?.email) toast(`${firstName(d.by)} a mis à jour ${{ meals: 'les menus', shopping: 'la liste de courses', pantry: 'le placard' }[d.kind]}`);
+    if (d.by && d.by !== state.me?.email) toast(`${firstName(d.by)} a mis à jour ${{ meals: 'les menus', shopping: 'les courses', pantry: 'le placard' }[d.kind]}`);
   });
   const onVisible = () => { if (!document.hidden) loadState().catch(() => {}); };
   document.addEventListener('visibilitychange', onVisible);
@@ -992,20 +1081,23 @@ export default async function meals(view) {
       ['shown', `Semaine du ${fmtDay(M.weekStart, { day: 'numeric', month: 'short' })}`, M.weekStart, addDays(M.weekStart, 6)],
       ['7', '7 prochains jours', tk, addDays(tk, 6)],
     ].filter((r, i, a) => a.findIndex((x) => x[2] === r[2] && x[3] === r[3]) === i);
-    let sel = ranges.find((r) => r[0] === (M.weekStart > mondayOf(tk) ? 'shown' : 'rest')) || ranges[0];
+    let sel = ranges.find((r) => (M.weekStart > mondayOf(tk) ? r[2] === M.weekStart : r[0] === 'rest')) || ranges[0];
     let items = [];
+    let target = curList();
     const body = el('<div class="stack gen"></div>');
     const paint = () => {
       const lg = M.data.settings.last_generated;
-      const dup = lg && lg.from === sel[2] && lg.to === sel[3];
-      body.innerHTML = `<div class="chips">${ranges.map((r) => `<button type="button" class="chip ${r === sel ? 'on' : ''}" data-r="${r[0]}">${esc(r[1])}</button>`).join('')}</div>
+      const dup = lg && lg.from === sel[2] && lg.to === sel[3] && (lg.list_id ?? lists()[0]?.id) === target.id;
+      const where = (it) => { const s = hasStores(target) && storeById(it.store_id); return s ? `${s.emoji} ${s.name} · ` : ''; };
+      body.innerHTML = `${lists().length > 1 ? `<div class="chips" role="group" aria-label="Ajouter à la liste">${lists().map((l) => `<button type="button" class="chip ${l === target ? 'on' : ''}" aria-pressed="${l === target}" data-l="${l.id}">${esc(l.emoji)} ${esc(l.name)}</button>`).join('')}</div>` : ''}
+        <div class="chips">${ranges.map((r) => `<button type="button" class="chip ${r === sel ? 'on' : ''}" data-r="${r[0]}">${esc(r[1])}</button>`).join('')}</div>
         ${dup ? `<div class="warn-box">Déjà générée pour cette période (${new Date(lg.at).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric' })}). Les quantités s'ajouteront aux articles existants.</div>` : ''}
         ${!items.length ? '<div class="empty small">Aucun repas prévu sur cette période (les restes, cantine… ne comptent pas).</div>'
     : `<div class="small muted">Décoche ce que tu as déjà, ajuste les quantités (± ou touche le nombre).</div>
       <div class="gen-list">${items.map((it, i) => `<div class="g-row ${it.on ? '' : 'off'}">
         <button type="button" class="tick ${it.on ? 'on' : ''}" data-tog="${i}">${it.on ? '✓' : ''}</button>
         <span class="se">${esc(it.emoji)}</span>
-        <span class="sn">${esc(it.name)}<small>${it.covered ? '🏠 déjà à la maison · ' : it.have != null ? `🏠 ${it.have === true ? 'en stock' : `${fmtQty(it.have, it.unit)} en stock`} · ` : ''}${esc(it.meals.join(', '))}</small></span>
+        <span class="sn">${esc(it.name)}<small>${esc(where(it))}${it.covered ? '🏠 déjà à la maison · ' : it.have != null ? `🏠 ${it.have === true ? 'en stock' : `${fmtQty(it.have, it.unit)} en stock`} · ` : ''}${esc(it.meals.join(', '))}</small></span>
         ${it.qty != null ? `<span class="stepper sm"><button type="button" data-q="${i}" data-n="-1">−</button><b>${esc(fmtQty(it.qty, it.unit))}</b><button type="button" data-q="${i}" data-n="1">+</button></span>` : ''}
       </div>`).join('')}</div>`}`;
     };
@@ -1016,6 +1108,7 @@ export default async function meals(view) {
     };
     body.addEventListener('click', async (ev) => {
       const r = ev.target.closest('[data-r]'); if (r) { sel = ranges.find((x) => x[0] === r.dataset.r); await load(); return; }
+      const l = ev.target.closest('[data-l]'); if (l) { target = lists().find((x) => x.id === Number(l.dataset.l)); paint(); return; }
       const t = ev.target.closest('[data-tog]'); if (t) { const it = items[Number(t.dataset.tog)]; it.on = !it.on; paint(); return; }
       const q = ev.target.closest('[data-q]');
       if (q) { const it = items[Number(q.dataset.q)]; const st = stepOf(it.qty, it.unit); it.qty = Math.max(st, Math.round((it.qty + Number(q.dataset.n) * st) * 100) / 100); it.on = true; paint(); }
@@ -1024,16 +1117,16 @@ export default async function meals(view) {
     const r = await modal({ title: '🛒 Liste depuis les menus', body, actions: [{ label: 'Annuler', value: null }, { label: 'Ajouter à la liste', cls: 'primary', onClick: async () => {
       const chosen = items.filter((x) => x.on);
       if (!chosen.length) throw new Error('Rien de coché');
-      await call('POST', '/shopping/bulk', { source: 'menu', from: sel[2], to: sel[3],
+      await call('POST', '/shopping/bulk', { source: 'menu', from: sel[2], to: sel[3], list_id: target.id,
         items: chosen.map((x) => ({ food_id: x.food_id, name: x.name, qty: x.qty, unit: x.unit })) });
       return chosen.length;
     } }] });
-    if (r) { toast(`🛒 ${r} article(s) ajouté(s)`); await loadState(); if (tab() !== 'courses') location.hash = '#/repas?t=courses'; }
+    if (r) { showList(target.id); showStore(null); toast(`🛒 ${r} article(s) ajouté(s)`); await loadState(); if (tab() !== 'courses') location.hash = '#/repas?t=courses'; }
   }
 
   async function sheetShopItem(x) {
     if (!x) return;
-    let qty = x.qty;
+    let qty = x.qty; let listId = x.list_id; let storeId = x.store_id;
     const body = el(`<div class="stack">
       <label class="field">Article<input type="text" class="n" maxlength="80" value="${esc(x.name)}"></label>
       <div class="row"><span style="flex:1;font-weight:700">Quantité</span>
@@ -1041,8 +1134,20 @@ export default async function meals(view) {
       <div class="row"><label class="field" style="flex:1">Quantité exacte<input type="text" inputmode="decimal" class="q" value="${qty != null ? fmtNum(qty) : ''}" placeholder="vide = sans quantité"></label>
         <label class="field" style="flex:1">Unité<input type="text" class="u" maxlength="16" value="${esc(x.unit || '')}" placeholder="g, ml, pièce…"></label></div>
       <label class="field">Rayon<select class="sh">${[...M.data.shelves.map((s) => s[0]), 'Divers'].filter((v, i, a) => a.indexOf(v) === i).map((s) => `<option ${s === x.shelf ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
-      <label class="field">Précision<input type="text" class="no" maxlength="120" value="${esc(x.note || '')}" placeholder="Marque, bio, en promo…"></label></div>`);
+      <label class="field">Précision<input type="text" class="no" maxlength="120" value="${esc(x.note || '')}" placeholder="Marque, bio, en promo…"></label>
+      <div class="where stack"></div></div>`);
     const q = (s) => body.querySelector(s);
+    const paintWhere = () => {
+      const chip = (kind, id, on, label, c) => `<button type="button" class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-${kind}="${id ?? ''}" ${c ? `style="--c:${esc(c)}"` : ''}>${esc(label)}</button>`;
+      q('.where').innerHTML = `${hasStores(lists().find((l) => l.id === listId)) ? `<div><div class="f-title">Magasin</div><div class="chips">${stores().map((s) => chip('st', s.id, s.id === storeId, `${s.emoji} ${s.name}`, s.color)).join('')}${chip('st', null, storeId == null, '📍 N\'importe où')}</div></div>` : ''}
+        ${lists().length > 1 ? `<div><div class="f-title">Liste</div><div class="chips">${lists().map((l) => chip('li', l.id, l.id === listId, `${l.emoji} ${l.name}`)).join('')}</div></div>` : ''}`;
+    };
+    paintWhere();
+    q('.where').addEventListener('click', (ev) => {
+      const b = ev.target.closest('.chip'); if (!b) return;
+      if ('st' in b.dataset) storeId = b.dataset.st ? Number(b.dataset.st) : null; else listId = Number(b.dataset.li);
+      paintWhere();
+    });
     const paintQ = () => { q('.qv').textContent = qty != null ? fmtQty(qty, q('.u').value || null) : '—'; };
     paintQ();
     body.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => {
@@ -1055,9 +1160,103 @@ export default async function meals(view) {
     const r = await modal({ title: `${x.emoji || '🛒'} ${x.name}`, body, actions: [
       { label: '🗑️ Retirer', cls: 'danger left', onClick: async () => { await call('DELETE', `/shopping/${x.id}`); return 'del'; } },
       { label: 'Enregistrer', cls: 'primary', onClick: async () => {
-        await call('PUT', `/shopping/${x.id}`, { name: q('.n').value, qty, unit: q('.u').value || null, shelf: q('.sh').value, note: q('.no').value });
+        await call('PUT', `/shopping/${x.id}`, { name: q('.n').value, qty, unit: q('.u').value || null, shelf: q('.sh').value, note: q('.no').value,
+          ...(listId !== x.list_id ? { list_id: listId } : {}), ...(storeId !== x.store_id ? { store_id: storeId } : {}) });
       } }] });
     if (r) await loadState();
+  }
+
+  /** Changer un article de magasin : un appui, c'est fait (et retenu pour la prochaine fois). */
+  async function sheetStoreOf(x) {
+    if (!x) return;
+    const body = el(`<div class="stack"><div class="st-pick">${[...stores(), { id: null, emoji: '📍', name: 'N\'importe où' }].map((s) => `<button type="button" class="${s.id === (x.store_id ?? null) ? 'on' : ''}" aria-pressed="${s.id === (x.store_id ?? null)}" data-s="${s.id ?? ''}" style="--c:${esc(s.color || 'var(--muted)')}">
+      <span>${esc(s.emoji)}</span>${esc(s.name)}</button>`).join('')}</div>
+      <div class="small muted">L'appli retient ce choix : la prochaine fois, « ${esc(x.name)} » ira directement là.</div></div>`);
+    body.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-s]'); if (!b) return;
+      const to = b.dataset.s ? Number(b.dataset.s) : null;
+      try {
+        if (to !== (x.store_id ?? null)) {
+          await call('PUT', `/shopping/${x.id}`, { store_id: to });
+          toast(`${x.name} → ${storeById(to)?.name || 'n\'importe où'}`);
+        }
+        body.closest('.modal-back').querySelector('[data-close]').click();
+      } catch (e) { toast(e.message, true); }
+    });
+    await modal({ title: `Où acheter ${x.emoji || ''} ${x.name} ?`, body });
+    await loadState();
+  }
+
+  /** Créer, renommer, régler ou supprimer une liste */
+  async function sheetList(l = null) {
+    const emo = emojiField(l?.emoji || '📝', el(`<input type="text" class="ln-in" data-enter maxlength="40" aria-label="Nom de la liste" value="${esc(l?.name || '')}" placeholder="Anniversaire Eline, Pharmacie…">`));
+    const body = el(`<div class="stack"><div class="slot-emo"></div>
+      <label class="check"><input type="checkbox" class="bs" ${l && !l.by_store ? '' : 'checked'}> 🏬 Répartir par magasin</label>
+      <div class="small muted" style="margin-top:-6px">Décoché : une liste toute simple, pour la pharmacie, les cadeaux, le bricolage…</div></div>`);
+    body.querySelector('.slot-emo').replaceWith(emo.node);
+    const left = l ? listItems(l).length : 0;
+    const r = await modal({ title: l ? 'Régler la liste' : 'Nouvelle liste', body, actions: [
+      ...(l && lists().length > 1 ? [{ label: '🗑️ Supprimer', cls: 'danger left', onClick: async () => {
+        if (left && !(await confirmBox(`Supprimer « ${l.name} » et ses ${left} article${left > 1 ? 's' : ''} ?`))) return false;
+        await call('DELETE', `/shopping/lists/${l.id}`);
+        return 'del';
+      } }] : []),
+      { label: l ? 'Enregistrer' : 'Créer la liste', cls: 'primary', onClick: async () => {
+        const name = body.querySelector('.ln-in').value.trim();
+        if (!name) throw new Error('Donne un nom à la liste');
+        return call(l ? 'PUT' : 'POST', `/shopping/lists${l ? `/${l.id}` : ''}`, { name, emoji: emo.value(), by_store: body.querySelector('.bs').checked });
+      } }] });
+    if (!r) return;
+    if (r === 'del') { showList(null); toast('Liste supprimée'); } else if (!l) { showList(r.id); showStore(null); }
+    await loadState();
+  }
+
+  /** Mes magasins, et les rayons qu'on y achète d'habitude */
+  async function sheetStores() {
+    const body = el('<div class="stack"></div>');
+    const paint = () => {
+      body.innerHTML = `<div class="small muted">Chaque article va tout seul dans le magasin de son rayon, ou dans le dernier que tu as choisi pour lui.</div>
+        ${stores().map((s) => `<button type="button" class="st-line" data-e="${s.id}" style="--c:${esc(s.color)}"><span class="pe">${esc(s.emoji)}</span>
+          <span class="mt"><b>${esc(s.name)}</b><small class="muted">${esc(s.shelves.join(', ') || 'Aucun rayon attitré')}</small></span><span aria-hidden="true">✏️</span></button>`).join('')}
+        <button type="button" class="btn" data-e="">＋ Ajouter un magasin</button>`;
+    };
+    paint();
+    body.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-e]'); if (!b) return;
+      if (await sheetStore(storeById(Number(b.dataset.e)))) { await loadState().catch((e) => toast(e.message, true)); paint(); }
+    });
+    await modal({ title: '🏬 Mes magasins', body });
+    draw();
+  }
+  async function sheetStore(s = null) {
+    const emo = emojiField(s?.emoji || '🏬', el(`<input type="text" class="ln-in" data-enter maxlength="40" aria-label="Nom du magasin" value="${esc(s?.name || '')}" placeholder="Biocoop, Boulangerie…">`));
+    let color = s?.color || STORE_COLORS.find((c) => !stores().some((x) => x.color === c)) || STORE_COLORS[0];
+    const mine = new Set(s?.shelves || []);
+    const body = el('<div class="stack"><div class="slot-emo"></div><div><div class="f-title">Couleur</div><div class="chips cols"></div></div><div><div class="f-title">Rayons achetés ici</div><div class="chips shv"></div></div></div>');
+    body.querySelector('.slot-emo').replaceWith(emo.node);
+    const paint = () => {
+      body.querySelector('.cols').innerHTML = STORE_COLORS.map((c, i) => `<button type="button" class="col-dot ${c === color ? 'on' : ''}" style="--c:${c}" data-c="${c}" aria-label="Couleur ${i + 1}" aria-pressed="${c === color}"></button>`).join('');
+      body.querySelector('.shv').innerHTML = M.data.shelves.map(([n, e]) => {
+        const other = !mine.has(n) && stores().find((x) => x.id !== s?.id && x.shelves.includes(n));
+        return `<button type="button" class="chip ${mine.has(n) ? 'on' : ''}" aria-pressed="${mine.has(n)}" style="--c:${color}" data-sh="${esc(n)}">${e} ${esc(n)}${other ? ` <small class="muted">${esc(other.emoji)}</small>` : ''}</button>`;
+      }).join('');
+    };
+    paint();
+    body.addEventListener('click', (ev) => {
+      const c = ev.target.closest('[data-c]'); const h = ev.target.closest('[data-sh]');
+      if (c) color = c.dataset.c; else if (h) { const n = h.dataset.sh; if (!mine.delete(n)) mine.add(n); } else return;
+      paint();
+    });
+    return modal({ title: s ? s.name : 'Nouveau magasin', body, actions: [
+      ...(s ? [{ label: '🗑️ Supprimer', cls: 'danger left', onClick: async () => {
+        if (!(await confirmBox(`Supprimer « ${s.name} » ? Ses articles restent dans tes listes.`))) return false;
+        await call('DELETE', `/stores/${s.id}`);
+      } }] : []),
+      { label: s ? 'Enregistrer' : 'Ajouter', cls: 'primary', onClick: async () => {
+        const name = body.querySelector('.ln-in').value.trim();
+        if (!name) throw new Error('Donne un nom au magasin');
+        await call(s ? 'PUT' : 'POST', `/stores${s ? `/${s.id}` : ''}`, { name, emoji: emo.value(), color, shelves: [...mine] });
+      } }] });
   }
 
   async function sheetPantryItem(x) {
@@ -1072,7 +1271,7 @@ export default async function meals(view) {
     const q = (s) => body.querySelector(s);
     const r = await modal({ title: `${x.emoji || '📦'} ${x.name}`, body, actions: [
       { label: '✓ Terminé', cls: 'danger left', onClick: async () => { await call('DELETE', `/pantry/${x.id}`); } },
-      { label: '🛒 À racheter', onClick: async () => { await call('POST', '/shopping', { name: x.name, food_id: x.food_id }); toast('Ajouté à la liste de courses'); return false; } },
+      { label: '🛒 À racheter', onClick: async () => { await call('POST', '/shopping', { name: x.name, food_id: x.food_id, list_id: curList().id }); toast(`Ajouté à « ${curList().name} »`); return false; } },
       { label: 'Enregistrer', cls: 'primary', onClick: async () => {
         const v = q('.q').value.trim();
         await call('PUT', `/pantry/${x.id}`, { qty: v === '' ? null : v, unit: q('.u').value || null, location: loc, expires_on: q('.d').value || null });

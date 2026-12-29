@@ -106,6 +106,12 @@ Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ci
   - **Courses** : génération depuis les menus (quantités × personnes, moins le placard) avec aperçu modifiable,
     ajout rapide (« pâtes 500 g »), rangement par rayon, cochage synchronisé en direct entre les 2 téléphones,
     partage par SMS, « Ranger au placard » en fin de courses.
+    - **Plusieurs listes nommées** (« Courses », « Anniversaire Eline », « Pharmacie »…) en haut de la page : un appui pour changer
+      de liste, un appui sur la liste ouverte pour la renommer, la régler ou la supprimer.
+    - **Par magasin** : Carrefour et Grand Frais au départ, ⚙️ pour en ajouter ou les régler. Chaque article va dans le magasin de son rayon
+      (fruits et légumes → Grand Frais, le reste → Carrefour), ou dans le dernier choisi à la main pour cet article. « Tout » montre la liste
+      découpée par magasin ; un onglet n'affiche que le magasin où l'on se trouve, et « Ranger au placard » ne vide que celui-là.
+      La pastille à droite d'un article le change de magasin. Une liste peut aussi se passer de magasins.
   - **Placard** : frigo / congélateur / placard, quantités, date limite (⚠️ bientôt périmé), « À racheter ».
   - Catalogue de **~260 plats** et **~210 aliments** (saisons France, rayons, portions), tout modifiable, + vos plats :
     asiatique (bò bún, pad thaï, ramen, curry thaï, porc au caramel…), plateaux TV, soupes et veloutés, quiches, gratins,

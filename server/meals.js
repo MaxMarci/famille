@@ -3,7 +3,7 @@
  * Module Repas & menus
  *  - catalogue d'aliments (saisons, rayons, portions) et de plats (assiettes composées + plats)
  *  - planning des repas (midi / soir) jour par jour, modèles de semaine
- *  - liste de courses partagée (générée depuis les menus, moins ce qu'on a déjà) et placard
+ *  - listes de courses partagées, nommées et réparties par magasin (générées depuis les menus, moins ce qu'on a déjà), et placard
  *  - affichage sur l'écran de la maison et dans le planning (réglables)
  *
  * Les suggestions (filtres, rotation des légumes / féculents / protéines) sont calculées côté
@@ -93,6 +93,28 @@ CREATE TABLE IF NOT EXISTS shopping_items (
   checked_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS shopping_lists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '🛒',
+  by_store INTEGER NOT NULL DEFAULT 1,      -- 0 = liste simple, sans magasins (pharmacie, cadeaux…)
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS stores (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  emoji TEXT NOT NULL DEFAULT '🏬',
+  color TEXT NOT NULL DEFAULT '#3b82f6',
+  shelves TEXT NOT NULL DEFAULT '[]'        -- JSON : rayons achetés ici d'habitude (un rayon = un seul magasin)
+);
+
+-- dernier magasin choisi à la main pour un article ; store_id NULL = « n'importe où »
+CREATE TABLE IF NOT EXISTS store_memory (
+  name_key TEXT PRIMARY KEY,
+  store_id INTEGER REFERENCES stores(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS pantry (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -118,6 +140,11 @@ const parseMonths = (s) => {
 if (!db.prepare('PRAGMA table_info(dishes)').all().some((c) => c.name === 'tags')) {
   db.exec("ALTER TABLE dishes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
 }
+// v10.5 : plusieurs listes, réparties par magasin
+if (!db.prepare('PRAGMA table_info(shopping_items)').all().some((c) => c.name === 'list_id')) {
+  db.exec(`ALTER TABLE shopping_items ADD COLUMN list_id INTEGER REFERENCES shopping_lists(id) ON DELETE CASCADE;
+    ALTER TABLE shopping_items ADD COLUMN store_id INTEGER REFERENCES stores(id) ON DELETE SET NULL;`);
+}
 const TAG_KEYS = new Set(COLLECTIONS.map((c) => c.key));
 const tagList = (g) => (Array.isArray(g) ? g : String(g || '').split(/[\s,]+/)).filter((t) => TAG_KEYS.has(t))
   .filter((t, i, a) => a.indexOf(t) === i);
@@ -128,6 +155,8 @@ const tagList = (g) => (Array.isArray(g) ? g : String(g || '').split(/[\s,]+/)).
  * toucher à ce que vous avez modifié, et un plat masqué ou renommé ne revient pas.
  */
 const normKey = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+/** Clé d'un article de courses : « Tomates » et « tomate » sont le même produit. */
+const itemKey = (s) => normKey(s).split(/\s+/).map((w) => (w.length > 3 ? w.replace(/[sx]$/, '') : w)).join(' ');
 const dishKey = (name, p, f, l) => (name ? `d:${normKey(name)}` : `c:${[p, f, ...(l || [])].map(normKey).join('|')}`);
 
 function seed() {
@@ -258,6 +287,52 @@ function describe(entry) {
     sub: title === auto ? '' : parts.map((f) => f.emoji).join('') };
 }
 
+// ---------------------------------------------------------------- listes et magasins
+const shoppingLists = () => db.prepare('SELECT * FROM shopping_lists ORDER BY id').all().map((l) => ({ ...l, by_store: !!l.by_store }));
+const stores = () => db.prepare('SELECT * FROM stores ORDER BY id').all().map((s) => ({ ...s, shelves: J(s.shelves, []) }));
+const listById = (id) => shoppingLists().find((l) => l.id === Number(id));
+/** Liste visée par une requête ; sans précision (appli pas encore rechargée), la première. */
+const listOf = (id) => (id == null ? shoppingLists()[0] : listById(id) || bad('Cette liste n\'existe plus'));
+const storeOf = (id) => {
+  if (id == null || id === '') return null;
+  return (stores().find((s) => s.id === Number(id)) || bad('Ce magasin n\'existe plus')).id;
+};
+const memoryOf = (name) => db.prepare('SELECT store_id FROM store_memory WHERE name_key = ?').get(itemKey(name));
+const remember = (name, storeId) => db.prepare(`INSERT INTO store_memory (name_key, store_id) VALUES (?, ?)
+  ON CONFLICT(name_key) DO UPDATE SET store_id = excluded.store_id`).run(itemKey(name), storeId);
+
+/** Magasin d'un article : le dernier choisi à la main, sinon celui du rayon, sinon null (n'importe où). */
+function guessStore(name, shelf) {
+  const m = memoryOf(name);
+  if (m) return m.store_id;
+  return stores().find((s) => s.shelves.includes(shelf))?.id ?? null;
+}
+/** Répartit les articles restant à acheter, sans toucher à ceux placés à la main. */
+function assignStores() {
+  const up = db.prepare('UPDATE shopping_items SET store_id = ? WHERE id = ?');
+  const rows = db.prepare(`SELECT i.* FROM shopping_items i JOIN shopping_lists l ON l.id = i.list_id
+    WHERE i.checked = 0 AND l.by_store = 1`).all();
+  for (const it of rows) {
+    if (it.store_id != null && memoryOf(it.name)) continue;
+    up.run(guessStore(it.name, it.shelf), it.id);
+  }
+}
+/** Première ouverture : une liste, Carrefour et Grand Frais, et les articles déjà notés rangés dedans. */
+function setupShopping() {
+  db.transaction(() => {
+    if (!getSetting('shopping_setup', false)) {
+      const ins = db.prepare('INSERT OR IGNORE INTO stores (name, emoji, color, shelves) VALUES (?,?,?,?)');
+      const fresh = ['Fruits & légumes'];
+      ins.run('Carrefour', '🏬', '#3b82f6', JSON.stringify(SHELVES.map((s) => s[0]).filter((s) => !fresh.includes(s))));
+      ins.run('Grand Frais', '🥬', '#16a34a', JSON.stringify(fresh));
+      setSetting('shopping_setup', true);
+    }
+    if (!shoppingLists().length) db.prepare("INSERT INTO shopping_lists (name, emoji) VALUES ('Courses', '🛒')").run();
+    if (db.prepare('UPDATE shopping_items SET list_id = ? WHERE list_id IS NULL').run(shoppingLists()[0].id).changes) assignStores();
+  })();
+}
+setupShopping();
+
 // ---------------------------------------------------------------- liste de courses
 const UNIT_STEPS = { g: [[100, 10], [1000, 50], [Infinity, 100]], ml: [[100, 10], [1000, 50], [Infinity, 100]] };
 function roundQty(q, unit) {
@@ -307,22 +382,28 @@ function computeShopping(from, to) {
     const missing = it.raw - inPantry;
     const qty = it.unit === 'pincée' ? null : roundQty(Math.max(0, missing), it.unit);
     out.push({ food_id: it.food_id, name: it.name, emoji: it.emoji, shelf: it.shelf, unit: it.unit === 'pincée' ? null : it.unit,
-      qty, needed: roundQty(it.raw, it.unit), have: h ? (h.qty ?? true) : null, covered: !!h && missing <= 0, meals: it.meals });
+      qty, needed: roundQty(it.raw, it.unit), have: h ? (h.qty ?? true) : null, covered: !!h && missing <= 0, meals: it.meals, store_id: guessStore(it.name, it.shelf) });
   }
   const order = SHELVES.map((s) => s[0]);
   return out.sort((a, b) => order.indexOf(a.shelf) - order.indexOf(b.shelf) || a.name.localeCompare(b.name, 'fr'));
 }
 
-/** Ajoute à la liste en fusionnant avec un article identique non coché. */
-function addShopping(items, email, source = 'manuel') {
-  const findSame = db.prepare(`SELECT * FROM shopping_items WHERE checked = 0 AND ((food_id IS NOT NULL AND food_id = @food_id)
+/**
+ * Ajoute à une liste en fusionnant avec un article identique non coché. Un article sans store_id va
+ * dans son magasin habituel ; un store_id donné est un choix à la main, retenu pour la prochaine fois.
+ */
+function addShopping(items, email, source = 'manuel', listId = null) {
+  const list = listOf(listId);
+  const added = [];
+  const catalog = db.prepare('SELECT * FROM foods WHERE archived = 0').all();
+  const findSame = db.prepare(`SELECT * FROM shopping_items WHERE checked = 0 AND list_id = @list_id AND (@any_store OR store_id IS @store_id) AND ((food_id IS NOT NULL AND food_id = @food_id)
     OR (food_id IS NULL AND name = @name COLLATE NOCASE)) AND IFNULL(unit,'') = IFNULL(@unit,'') LIMIT 1`);
-  const ins = db.prepare(`INSERT INTO shopping_items (name, emoji, qty, unit, shelf, food_id, note, source, created_by)
-    VALUES (@name,@emoji,@qty,@unit,@shelf,@food_id,@note,@source,@created_by)`);
+  const ins = db.prepare(`INSERT INTO shopping_items (name, emoji, qty, unit, shelf, food_id, note, source, created_by, list_id, store_id)
+    VALUES (@name,@emoji,@qty,@unit,@shelf,@food_id,@note,@source,@created_by,@list_id,@store_id)`);
   db.transaction(() => {
     for (const raw of items) {
       const food = raw.food_id ? foodById(Number(raw.food_id))
-        : db.prepare('SELECT * FROM foods WHERE name = ? COLLATE NOCASE AND archived = 0').get(String(raw.name || '').trim());
+        : catalog.find((f) => normKey(f.name) === normKey(raw.name)) || catalog.find((f) => itemKey(f.name) === itemKey(raw.name));
       const it = {
         name: str(raw.name, 80) || (food && food.name) || bad('Nom requis'),
         emoji: str(raw.emoji, 16) || (food && food.emoji) || null,
@@ -334,14 +415,21 @@ function addShopping(items, email, source = 'manuel') {
         source, created_by: email,
       };
       if (food) it.name = food.name;
+      const chosen = list.by_store && raw.store_id !== undefined;
+      Object.assign(it, { list_id: list.id, any_store: chosen ? 0 : 1,
+        store_id: chosen ? storeOf(raw.store_id) : list.by_store ? guessStore(it.name, it.shelf) : null });
+      if (chosen) remember(it.name, it.store_id);
       const same = findSame.get(it);
       if (same) {
         const qty = same.qty == null && it.qty == null ? null : (same.qty || 0) + (it.qty || 0);
         db.prepare('UPDATE shopping_items SET qty = ? WHERE id = ?').run(qty, same.id);
-      } else ins.run(it);
+        added.push(same.id);
+      } else added.push(ins.run(it).lastInsertRowid);
     }
   })();
+  return added.map((id) => itemOut(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(id)));
 }
+const itemOut = (s) => ({ ...s, checked: !!s.checked });
 
 // ---------------------------------------------------------------- routes
 const router = express.Router();
@@ -363,7 +451,9 @@ router.get('/state', wrap(() => {
     dishes: db.prepare('SELECT * FROM dishes ORDER BY name COLLATE NOCASE').all().map(dishOut),
     plan: db.prepare('SELECT * FROM meal_plan WHERE date >= ? ORDER BY date, slot DESC').all(since).map(planOut),
     templates: db.prepare('SELECT * FROM meal_templates ORDER BY name COLLATE NOCASE').all().map(tplOut),
-    shopping: db.prepare('SELECT * FROM shopping_items ORDER BY checked, shelf, name COLLATE NOCASE').all().map((s) => ({ ...s, checked: !!s.checked })),
+    shopping: db.prepare('SELECT * FROM shopping_items ORDER BY checked, shelf, name COLLATE NOCASE').all().map(itemOut),
+    lists: shoppingLists(),
+    stores: stores(),
     pantry: db.prepare('SELECT * FROM pantry ORDER BY location, name COLLATE NOCASE').all(),
   };
 }));
@@ -575,40 +665,121 @@ router.get('/shopping/count', wrap(() => ({ count: db.prepare('SELECT COUNT(*) A
 router.post('/shopping/preview', wrap((req) => computeShopping(date(req.body.from), date(req.body.to))));
 router.post('/shopping/bulk', wrap((req) => {
   const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 200) : bad('Liste requise');
-  addShopping(items, req.user.email, req.body.source === 'menu' ? 'menu' : 'manuel');
-  if (req.body.source === 'menu' && req.body.from) setSetting('meal_last_generated', { from: req.body.from, to: req.body.to, at: new Date().toISOString() });
+  const menu = req.body.source === 'menu';
+  const list = listOf(req.body.list_id);
+  addShopping(items, req.user.email, menu ? 'menu' : 'manuel', list.id);
+  if (menu && req.body.from) setSetting('meal_last_generated', { from: req.body.from, to: req.body.to, list_id: list.id, at: new Date().toISOString() });
   broadcast('shopping', req.user.email);
-  if (req.body.source === 'menu') notifier.fire('shoppingFromMenus', req.user.email, items.length);
-  else if (items.length) notifier.fire('shopping', req.user.email, 'add', items.map((i) => String(i.name || '').trim()).filter(Boolean));
+  if (menu) notifier.fire('shoppingFromMenus', req.user.email, items.length, list.id);
+  else if (items.length) notifier.fire('shopping', req.user.email, 'add', items.map((i) => String(i.name || '').trim()).filter(Boolean), list.id);
   return { ok: true };
 }));
 router.post('/shopping', wrap((req) => {
-  addShopping([req.body || {}], req.user.email);
+  const b = req.body || {};
+  const list = listOf(b.list_id);
+  const [item] = addShopping([b], req.user.email, 'manuel', list.id);
   broadcast('shopping', req.user.email);
-  if (req.body && req.body.name) notifier.fire('shopping', req.user.email, 'add', [String(req.body.name).trim()]);
-  return { ok: true };
+  notifier.fire('shopping', req.user.email, 'add', [item.name], list.id);
+  return { ok: true, item };
 }));
 router.put('/shopping/:id', wrap((req) => {
   const cur = db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(Number(req.params.id)) || bad('Article introuvable');
   const b = { ...cur, ...req.body };
-  db.prepare(`UPDATE shopping_items SET name=?, qty=?, unit=?, note=?, shelf=?, checked=?,
+  const name = str(b.name, 80) || cur.name;
+  const shelf = str(b.shelf, 40) || cur.shelf;
+  const list = listOf(b.list_id);
+  let store = storeOf(b.store_id);
+  if ('store_id' in req.body) remember(name, store); // choisi à la main
+  else if (list.by_store && (shelf !== cur.shelf || list.id !== cur.list_id) && (store == null || !memoryOf(name))) store = guessStore(name, shelf);
+  db.prepare(`UPDATE shopping_items SET name=?, qty=?, unit=?, note=?, shelf=?, list_id=?, store_id=?, checked=?,
     checked_at = CASE WHEN ? THEN COALESCE(checked_at, datetime('now')) ELSE NULL END WHERE id=?`)
-    .run(str(b.name, 80) || cur.name, num(b.qty), str(b.unit, 16), str(b.note, 120), str(b.shelf, 40) || cur.shelf,
+    .run(name, num(b.qty), str(b.unit, 16), str(b.note, 120), shelf, list.id, store,
       b.checked ? 1 : 0, b.checked ? 1 : 0, cur.id);
   broadcast('shopping', req.user.email);
-  if (!!b.checked !== !!cur.checked) notifier.fire('shopping', req.user.email, b.checked ? 'check' : 'uncheck', [cur.name]);
-  return db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(cur.id);
+  if (!!b.checked !== !!cur.checked) notifier.fire('shopping', req.user.email, b.checked ? 'check' : 'uncheck', [cur.name], list.id);
+  return itemOut(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(cur.id));
 }));
 router.delete('/shopping/:id', wrap((req) => {
   const cur = db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(Number(req.params.id));
   db.prepare('DELETE FROM shopping_items WHERE id = ?').run(Number(req.params.id));
   broadcast('shopping', req.user.email);
-  if (cur && !cur.checked) notifier.fire('shopping', req.user.email, 'remove', [cur.name]);
+  if (cur && !cur.checked) notifier.fire('shopping', req.user.email, 'remove', [cur.name], cur.list_id);
   return { ok: true };
 }));
-// fin des courses : retire les articles cochés, éventuellement rangés au placard
+
+// plusieurs listes nommées
+router.post('/shopping/lists', wrap((req) => {
+  const name = str(req.body.name, 40) || bad('Donne un nom à la liste');
+  const r = db.prepare('INSERT INTO shopping_lists (name, emoji, by_store) VALUES (?,?,?)')
+    .run(name, str(req.body.emoji, 16) || '🛒', req.body.by_store === false ? 0 : 1);
+  broadcast('shopping', req.user.email);
+  return listById(r.lastInsertRowid);
+}));
+router.put('/shopping/lists/:id', wrap((req) => {
+  const cur = listOf(req.params.id);
+  const byStore = 'by_store' in req.body ? !!req.body.by_store : cur.by_store;
+  db.transaction(() => {
+    db.prepare('UPDATE shopping_lists SET name = ?, emoji = ?, by_store = ? WHERE id = ?')
+      .run('name' in req.body ? str(req.body.name, 40) || bad('Donne un nom à la liste') : cur.name, str(req.body.emoji, 16) || cur.emoji, byStore ? 1 : 0, cur.id);
+    if (byStore && !cur.by_store) assignStores();
+  })();
+  broadcast('shopping', req.user.email);
+  return listById(cur.id);
+}));
+router.delete('/shopping/lists/:id', wrap((req) => {
+  const cur = listOf(req.params.id);
+  if (shoppingLists().length < 2) bad('Il faut garder au moins une liste');
+  db.prepare('DELETE FROM shopping_lists WHERE id = ?').run(cur.id); // ses articles partent avec elle
+  broadcast('shopping', req.user.email);
+  return { ok: true };
+}));
+
+// magasins et rayons qu'on y achète
+function saveStore(id, b, cur = {}) {
+  const f = {
+    name: str('name' in b ? b.name : cur.name, 40) || bad('Donne un nom au magasin'),
+    emoji: str(b.emoji, 16) || cur.emoji || '🏬',
+    color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : cur.color || '#3b82f6',
+    shelves: Array.isArray(b.shelves) ? SHELVES.map((s) => s[0]).filter((s) => b.shelves.includes(s)) : cur.shelves || [],
+  };
+  if (stores().some((s) => s.id !== id && normKey(s.name) === normKey(f.name))) bad('Ce magasin existe déjà');
+  return db.transaction(() => {
+    const up = db.prepare('UPDATE stores SET name = ?, emoji = ?, color = ?, shelves = ? WHERE id = ?');
+    // un rayon n'est rattaché qu'à un magasin : il quitte les autres
+    for (const s of stores()) if (s.id !== id) up.run(s.name, s.emoji, s.color, JSON.stringify(s.shelves.filter((x) => !f.shelves.includes(x))), s.id);
+    const vals = [f.name, f.emoji, f.color, JSON.stringify(f.shelves)];
+    const sid = id ?? Number(db.prepare('INSERT INTO stores (name, emoji, color, shelves) VALUES (?,?,?,?)').run(...vals).lastInsertRowid);
+    if (id) up.run(...vals, id);
+    assignStores();
+    return stores().find((s) => s.id === sid);
+  })();
+}
+router.post('/stores', wrap((req) => {
+  const s = saveStore(null, req.body || {});
+  broadcast('shopping', req.user.email);
+  return s;
+}));
+router.put('/stores/:id', wrap((req) => {
+  const cur = stores().find((s) => s.id === Number(req.params.id)) || bad('Ce magasin n\'existe plus');
+  const s = saveStore(cur.id, req.body || {}, cur);
+  broadcast('shopping', req.user.email);
+  return s;
+}));
+router.delete('/stores/:id', wrap((req) => {
+  db.transaction(() => {
+    db.prepare('DELETE FROM stores WHERE id = ?').run(Number(req.params.id));
+    assignStores();
+  })();
+  broadcast('shopping', req.user.email);
+  return { ok: true };
+}));
+// fin des courses : retire les articles cochés, éventuellement rangés au placard.
+// list_id limite à une liste ; store_id à un magasin (avec les articles « n'importe où », affichés au même endroit)
 router.post('/shopping/done', wrap((req) => {
-  const checked = db.prepare('SELECT * FROM shopping_items WHERE checked = 1').all();
+  const list = req.body.list_id == null ? null : listOf(req.body.list_id);
+  const store = list && list.by_store ? storeOf(req.body.store_id) : null;
+  const checked = db.prepare(`SELECT * FROM shopping_items WHERE checked = 1 AND (@list IS NULL OR list_id = @list)
+    AND (@store IS NULL OR store_id IS NULL OR store_id = @store)`).all({ list: list && list.id, store });
   if (req.body.toPantry) {
     const loc = (it) => (it.shelf === 'Surgelés' ? 'congelo' : ['Boucherie & volaille', 'Poissonnerie', 'Frais & charcuterie', 'Crèmerie & œufs'].includes(it.shelf) ? 'frigo' : 'placard');
     db.transaction(() => {
@@ -621,9 +792,10 @@ router.post('/shopping/done', wrap((req) => {
     })();
     broadcast('pantry', req.user.email);
   }
-  db.prepare('DELETE FROM shopping_items WHERE checked = 1').run();
+  const del = db.prepare('DELETE FROM shopping_items WHERE id = ?');
+  db.transaction(() => { for (const it of checked) del.run(it.id); })();
   broadcast('shopping', req.user.email);
-  notifier.fire('shoppingDone', req.user.email, checked.length);
+  notifier.fire('shoppingDone', req.user.email, checked.length, list && list.id, store);
   return { removed: checked.length };
 }));
 
@@ -704,4 +876,4 @@ function digestLine(now = new Date()) {
   return parts.length ? `🍽️ ${parts.join(' · ')}` : null;
 }
 
-module.exports = { router, seed, setBroadcast, mealSettings, computeShopping, addShopping, roundQty, describe, agendaItems, displayMeals, digestLine, BadRequest };
+module.exports = { router, seed, setBroadcast, mealSettings, computeShopping, addShopping, guessStore, setupShopping, roundQty, describe, agendaItems, displayMeals, digestLine, BadRequest };

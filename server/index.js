@@ -13,6 +13,7 @@ const { startCalendarSync } = require('./google-calendar');
 const { startHealthScheduler } = require('./health');
 const { startCareScheduler } = require('./care');
 const activity = require('./activity');
+const { startBudgetSync } = require('./budget');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const app = express();
@@ -65,4 +66,5 @@ app.listen(config.port, () => {
   startHealthScheduler();
   startCareScheduler();
   activity.startActivityScheduler();
+  startBudgetSync();
 });

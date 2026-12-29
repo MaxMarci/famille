@@ -165,6 +165,13 @@ Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ci
     « Annuler », **sélection multiple** avec total, ou « Tout pointer » sur la liste filtrée. Recherche, filtres catégorie / payeur, **export CSV** (Excel).
   - Mise à jour en direct entre les téléphones ; notification « 💳 dépense ajoutée » entre parents (désactivée par défaut).
   - Raccourci d'icône Android « Scanner un ticket ».
+- **Comptes 🏦** (menu → *Comptes*) : tableau de bord des classeurs Google Drive « Compte joint AAAA » et « Suivi Livrets AAAA », **en lecture seule**.
+  - **Le mois** : reste à dépenser, solde, charges à venir, une jauge par ligne de budget (toucher une jauge = détail des dépenses),
+    ressources, dépenses fixes, dettes et épargne. Signale les erreurs de saisie (date illisible, dépense hors budget, total qui ne tombe pas juste).
+  - **Livrets** : soldes, mouvements, enveloppes de l'année.
+  - **Bilans** personnalisables : période, rubrique, lignes, présentation (par ligne, mois ou commerçant), comparaison avec la période précédente.
+  - Relu toutes les 15 min. Un nouveau mois apparaît dès que son onglet existe ; une nouvelle année, dès que son fichier est partagé.
+  - Visible des deux parents seulement, jamais sur l'écran de la tablette.
 - **Menu** : 🛒 **Courses** (avec le nombre d'articles restant à acheter) et 💪 **Mon suivi** sont en accès direct.
   Sur téléphone, la barre du bas devient *Jour · Tâches · Courses · Dépenses · Suivi · Santé · ☰ Plus* ; Planning, Repas, Agendas, Écran
   et Réglages sont sous **☰ Plus**. Appui long sur l'icône de l'appli (Android) : raccourcis *Courses* et *Suivi*.
@@ -213,6 +220,20 @@ HTTPS est **obligatoire** pour la connexion Google, l'installation PWA et les no
    - Origine JavaScript : `https://famille.chezmarci.fr`
    - URI de redirection : `https://famille.chezmarci.fr/auth/google/callback`
 5. Reporter l'ID et le secret dans `.env`.
+
+### Comptes : accès aux classeurs Google Drive (une seule fois)
+
+L'appli utilise un *compte de service* Google : une adresse technique qui ne voit que les fichiers partagés avec elle.
+Le guide est aussi dans l'appli, page **Comptes**.
+
+1. Dans le projet Google Cloud, activer **Google Drive API**.
+2. **IAM et administration → Comptes de service** : en créer un (« famille-comptes »), sans rôle.
+3. L'ouvrir → **Clés → Ajouter une clé → JSON**, puis importer ce fichier dans **Comptes** et supprimer le téléchargement.
+4. Dans Google Drive, partager les classeurs avec l'adresse affichée, en **Lecteur**.
+
+Les noms doivent rester « Compte joint AAAA » et « Suivi Livrets AAAA », et les onglets porter le nom du mois. Les titres des blocs
+(« Dépenses variables », « TOTAL E »…) servent de repères ; les lignes peuvent bouger librement.
+La clé est dans `data/google-service-account.json` : elle fait partie de la sauvegarde de `data/`, à garder privée.
 
 ### Variables `.env`
 
@@ -399,6 +420,10 @@ server/
   cycle-forecast.js   probabilités de la date des prochaines règles
   care.js             traitements au long cours (prises, rappels, stock, ordonnance) et suivi du cycle
   expenses.js         dépenses : API /api/expenses, scan + OCR tesseract, photos des tickets, pointage, export CSV
+  budget.js           comptes : API /api/budget, lecture Google Drive (compte de service), bilans enregistrés
+  budget-parse.js     lecture des classeurs « Compte joint » et « Suivi Livrets »
+  budget-report.js    calcul des bilans personnalisables
+  xlsx-lite.js        lecture minimale des fichiers .xlsx
   notify.js           centre de notifications : types, réglages par compte, heures calmes, événements entre parents, historique
   activity.js         suivi pas / sport / alcool : API /api/activity, réception /hook/pas/<jeton>, rappels
 scripts/

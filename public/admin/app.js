@@ -11,9 +11,10 @@ import activity from './views/activity.js';
 import notifications from './views/notifications.js';
 import expenses from './views/expenses.js';
 import nutrition from './views/nutrition.js';
+import budget from './views/budget.js';
 
-const routes = { '': today, planning, taches: tasks, repas: meals, courses: meals, activite: activity, nutrition, notifications, depenses: expenses, sante: health, agendas, ecran: screen, reglages: settings };
-const NAMES = { '': 'today', planning: 'planning', taches: 'taches', repas: 'repas', courses: 'courses', activite: 'activite', nutrition: 'nutrition', notifications: 'notifications', depenses: 'depenses', sante: 'sante', agendas: 'agendas', ecran: 'ecran', reglages: 'reglages' };
+const routes = { '': today, planning, taches: tasks, repas: meals, courses: meals, activite: activity, nutrition, notifications, depenses: expenses, comptes: budget, sante: health, agendas, ecran: screen, reglages: settings };
+const NAMES = { '': 'today', planning: 'planning', taches: 'taches', repas: 'repas', courses: 'courses', activite: 'activite', nutrition: 'nutrition', notifications: 'notifications', depenses: 'depenses', comptes: 'comptes', sante: 'sante', agendas: 'agendas', ecran: 'ecran', reglages: 'reglages' };
 // Barre du bas (téléphone) : Jour + 4 raccourcis au choix + Plus. Choix gardé sur chaque téléphone.
 const BAR_MAX = 4;
 const BAR_DEFAULT = ['taches', 'courses', 'depenses', 'sante'];

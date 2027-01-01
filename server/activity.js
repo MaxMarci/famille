@@ -1,10 +1,11 @@
 'use strict';
 /*
- * Module Activité — pas, séance de sport du jour, consommation d'alcool.
+ * Module Activité — pas, séance de sport du jour, consommation d'alcool, temps passé dehors.
  *
  *  - API REST sous /api/activity (session parent)
  *  - réception automatique des pas : POST /hook/pas/<jeton>  (un jeton par membre)
  *      Health Connect → Life Dashboard Companion / Home Assistant / Tasker / HTTP Shortcuts / Raccourcis iOS
+ *  - temps dehors : sorties ajoutées pour plusieurs membres à la fois, sondage quotidien envoyé aux parents
  *  - rappels : « séance / conso du jour ? » le soir, objectif de pas atteint, bilan du dimanche
  *
  * Unité d'alcool = verre standard = 10 g d'alcool pur (repères Santé publique France :
@@ -12,7 +13,7 @@
  */
 const crypto = require('crypto');
 const express = require('express');
-const { db, getSetting } = require('./db');
+const { db, getSetting, setSetting } = require('./db');
 const push = require('./push');
 const { toKey, addDays, mondayOf } = require('./recurrence');
 
@@ -69,7 +70,23 @@ CREATE TABLE IF NOT EXISTS activity_alcohol (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   PRIMARY KEY (member_id, day)
 );
+CREATE TABLE IF NOT EXISTS activity_outdoor (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch TEXT NOT NULL,                     -- même sortie notée pour plusieurs membres
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  minutes INTEGER NOT NULL,                -- 0 = pas sorti (répondu)
+  kind TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS activity_outdoor_day ON activity_outdoor(member_id, day);
 `);
+{
+  const cols = db.prepare('PRAGMA table_info(activity_profiles)').all().map((c) => c.name);
+  if (!cols.includes('outdoor_on')) db.exec('ALTER TABLE activity_profiles ADD COLUMN outdoor_on INTEGER NOT NULL DEFAULT 1');
+  if (!cols.includes('outdoor_goal')) db.exec('ALTER TABLE activity_profiles ADD COLUMN outdoor_goal INTEGER NOT NULL DEFAULT 60'); // minutes par jour
+}
 
 const SPORT_KINDS = [
   ['course', '🏃', 'Course'], ['marche', '🚶', 'Marche'], ['velo', '🚴', 'Vélo'], ['muscu', '🏋️', 'Muscu'],
@@ -77,6 +94,13 @@ const SPORT_KINDS = [
   ['combat', '🥋', 'Judo / combat'], ['danse', '💃', 'Danse'], ['rando', '🥾', 'Rando'], ['autre', '💪', 'Autre'],
 ];
 const KIND_IDS = new Set(SPORT_KINDS.map((k) => k[0]));
+
+const OUTDOOR_KINDS = [
+  ['parc', '🛝', 'Parc / jeux'], ['balade', '🌳', 'Balade'], ['jardin', '🌻', 'Jardin'], ['velo', '🚲', 'Vélo'],
+  ['trajet', '🎒', 'Trajet'], ['ecole', '🏫', 'École'], ['sport', '⚽', 'Sport'], ['autre', '☀️', 'Autre'],
+];
+const OUTDOOR_IDS = new Set(OUTDOOR_KINDS.map((k) => k[0]));
+const DAY_MIN = 1440;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -235,6 +259,45 @@ function ingest(memberId, body) {
   return days;
 }
 
+// ---------------------------------------------------------------- temps dehors
+const outdoorMembers = () => db.prepare('SELECT * FROM members ORDER BY position, id').all().filter((m) => profile(m.id).outdoor_on);
+const outdoorNoted = (memberId, d) => !!db.prepare('SELECT 1 FROM activity_outdoor WHERE member_id = ? AND day = ? LIMIT 1').get(memberId, d);
+/** Membres suivis sans aucune réponse ce jour-là. */
+const outdoorMissing = (d) => outdoorMembers().filter((m) => !outdoorNoted(m.id, d));
+const outdoorPollTime = () => getSetting('outdoor_poll_time', '19:30');
+
+function outdoorMinutes(v) {
+  const n = v === '' || v == null ? NaN : Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0 || n > DAY_MIN) bad('Durée invalide');
+  return n;
+}
+/** Ajoute une sortie (durées additionnées dans la journée). 0 minute = « pas sorti », seulement si rien n'est noté. */
+const addOutdoor = db.transaction((memberIds, d, minutes, kind, by) => {
+  const batch = crypto.randomBytes(8).toString('hex');
+  for (const id of memberIds) {
+    if (minutes === 0) {
+      if (outdoorNoted(id, d)) continue;
+    } else {
+      const sum = db.prepare('SELECT SUM(minutes) AS s FROM activity_outdoor WHERE member_id = ? AND day = ?').get(id, d).s || 0;
+      if (sum + minutes > DAY_MIN) bad(`Plus de 24 h dehors dans la journée pour ${member(id).name}`);
+      db.prepare('DELETE FROM activity_outdoor WHERE member_id = ? AND day = ? AND minutes = 0').run(id, d);
+    }
+    db.prepare('INSERT INTO activity_outdoor(batch, member_id, day, minutes, kind, created_by, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(batch, id, d, minutes, kind, by, nowIso());
+  }
+});
+/** Réponses au sondage : ne touche jamais un membre déjà noté (l'autre parent a pu répondre avant). Renvoie les noms ignorés. */
+const answerPoll = db.transaction((d, answers, by) => {
+  const skipped = [];
+  for (const a of answers) {
+    const m = member(a.member_id) || bad('Membre inconnu');
+    const minutes = outdoorMinutes(a.minutes);
+    if (outdoorNoted(m.id, d)) skipped.push(m.name);
+    else addOutdoor([m.id], d, minutes, null, by);
+  }
+  return skipped;
+});
+
 // ---------------------------------------------------------------- état
 function stateFor(user, nDays = 35) {
   const since = addDays(toKey(new Date()), -Math.min(Math.max(nDays, 7), 400));
@@ -250,6 +313,9 @@ function stateFor(user, nDays = 35) {
     me: user.member_id || null,
     kinds: SPORT_KINDS.map(([id, icon, label]) => ({ id, icon, label })),
     profiles,
+    outdoor_kinds: OUTDOOR_KINDS.map(([id, icon, label]) => ({ id, icon, label })),
+    outdoor_poll_time: outdoorPollTime(),
+    outdoor: db.prepare('SELECT id, batch, member_id, day, minutes, kind FROM activity_outdoor WHERE day >= ? ORDER BY day, id').all(since),
     steps: db.prepare('SELECT member_id, day, steps, source, app, updated_at FROM activity_steps WHERE day >= ? ORDER BY day').all(since),
     sport: db.prepare('SELECT * FROM activity_sport WHERE day >= ? ORDER BY day').all(since),
     alcohol: db.prepare('SELECT * FROM activity_alcohol WHERE day >= ? ORDER BY day').all(since)
@@ -324,19 +390,53 @@ router.put('/alcohol', wrap((req) => {
   return stateFor(req.user);
 }));
 
+// Une sortie pour un ou plusieurs membres
+router.post('/outdoor', wrap((req) => {
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.member_ids) ? b.member_ids : []).map(Number))];
+  if (!ids.length) bad('Choisissez au moins une personne');
+  ids.forEach((id) => member(id) || bad('Membre inconnu'));
+  addOutdoor(ids, day(b.day), outdoorMinutes(b.minutes), OUTDOOR_IDS.has(b.kind) ? b.kind : null, req.user.email);
+  broadcast('activity', req.user.email);
+  return stateFor(req.user);
+}));
+
+router.put('/outdoor/poll', wrap((req) => {
+  const b = req.body || {};
+  if (!Array.isArray(b.answers) || !b.answers.length) bad('Aucune réponse');
+  const skipped = answerPoll(day(b.day), b.answers, req.user.email);
+  broadcast('activity', req.user.email);
+  return { ...stateFor(req.user), skipped };
+}));
+
+// ?all=1 : supprime la sortie pour tous ceux qui y étaient
+router.delete('/outdoor/:id', wrap((req) => {
+  const row = db.prepare('SELECT * FROM activity_outdoor WHERE id = ?').get(Number(req.params.id));
+  if (row) {
+    if (req.query.all === '1') db.prepare('DELETE FROM activity_outdoor WHERE batch = ?').run(row.batch);
+    else db.prepare('DELETE FROM activity_outdoor WHERE id = ?').run(row.id);
+    broadcast('activity', req.user.email);
+  }
+  return stateFor(req.user);
+}));
+
 router.put('/profiles/:id', wrap((req) => {
   const m = member(req.params.id) || bad('Membre inconnu');
   const p = profile(m.id);
   const b = req.body || {};
   const set = {};
   const flag = (k) => { if (k in b) set[k] = b[k] ? 1 : 0; };
-  ['steps_on', 'sport_on', 'notify_goal', 'weekly_recap'].forEach(flag);
+  ['steps_on', 'sport_on', 'outdoor_on', 'notify_goal', 'weekly_recap'].forEach(flag);
   if ('alcohol_on' in b) set.alcohol_on = b.alcohol_on && m.role === 'parent' ? 1 : 0;
   if ('alcohol_private' in b) {
     if (req.user.member_id !== m.id) bad('Seule la personne concernée peut changer la confidentialité');
     set.alcohol_private = b.alcohol_private ? 1 : 0;
   }
   if ('steps_goal' in b) set.steps_goal = Math.min(50000, Math.max(500, Math.round(Number(b.steps_goal)) || 8000));
+  if ('outdoor_goal' in b) set.outdoor_goal = Math.min(720, Math.max(10, Math.round(Number(b.outdoor_goal)) || 60));
+  // heure du sondage : commune à toute la famille
+  const poll = 'outdoor_poll_time' in b ? b.outdoor_poll_time || null : undefined;
+  if (poll && !TIME_RE.test(poll)) bad('Heure invalide');
   if ('sport_goal_week' in b) set.sport_goal_week = Math.min(7, Math.max(1, Math.round(Number(b.sport_goal_week)) || 3));
   if ('alcohol_day_max' in b) set.alcohol_day_max = Math.min(10, Math.max(0, Number(b.alcohol_day_max) || 0));
   if ('alcohol_week_max' in b) set.alcohol_week_max = Math.min(50, Math.max(0, Number(b.alcohol_week_max) || 0));
@@ -349,6 +449,7 @@ router.put('/profiles/:id', wrap((req) => {
     db.prepare(`UPDATE activity_profiles SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE member_id = ?`)
       .run(...keys.map((k) => set[k]), m.id);
   }
+  if (poll !== undefined) setSetting('outdoor_poll_time', poll);
   broadcast('activity', req.user.email);
   return stateFor(req.user);
 }));
@@ -363,6 +464,13 @@ router.post('/profiles/:id/token', wrap((req) => {
 // Bouton d'action d'une notification (« ✅ Séance faite », « 🚫 Rien bu »)
 router.post('/quick', wrap((req) => {
   const b = req.body || {};
+  // sondage « temps dehors » : même réponse pour tous ceux qui ne sont pas encore notés
+  if (b.action === 'out-60' || b.action === 'out-none') {
+    const d = day(b.day);
+    answerPoll(d, outdoorMissing(d).map((m) => ({ member_id: m.id, minutes: b.action === 'out-60' ? 60 : 0 })), req.user.email);
+    broadcast('activity', req.user.email);
+    return { ok: true };
+  }
   const m = member(b.member_id) || bad('Membre inconnu');
   const d = day(b.day);
   if (b.action === 'act-sport') b.action = 'sport';
@@ -422,6 +530,7 @@ function inNight(date) {
 const once = (key) => db.prepare('INSERT OR IGNORE INTO notification_log(key) VALUES (?)').run(key).changes === 1;
 const emailsOf = (memberId) => db.prepare('SELECT email FROM users WHERE member_id = ?').all(memberId).map((u) => u.email);
 const fmtInt = (n) => Math.round(n).toLocaleString('fr-FR').replace(/ /g, ' ');
+const fmtMin = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${String(n % 60).padStart(2, '0')}` : ''}`);
 const fmtU = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 
 const notifier = require('./notify');
@@ -448,10 +557,32 @@ function weekStats(memberId, monday) {
   const sport = db.prepare('SELECT COUNT(*) AS n FROM activity_sport WHERE member_id = ? AND day BETWEEN ? AND ?').get(memberId, monday, sunday);
   const alc = db.prepare(`SELECT SUM(units) AS u, SUM(CASE WHEN units = 0 THEN 1 ELSE 0 END) AS dry, COUNT(*) AS n
                           FROM activity_alcohol WHERE member_id = ? AND day BETWEEN ? AND ?`).get(memberId, monday, sunday);
-  return { steps: steps.s || 0, stepDays: steps.n, sport: sport.n, units: alc.u || 0, dry: (alc.dry || 0) + (7 - alc.n), alcDays: alc.n };
+  const outdoor = db.prepare('SELECT SUM(minutes) AS s FROM activity_outdoor WHERE member_id = ? AND day BETWEEN ? AND ?').get(memberId, monday, sunday).s || 0;
+  return { outdoor, steps: steps.s || 0, stepDays: steps.n, sport: sport.n, units: alc.u || 0, dry: (alc.dry || 0) + (7 - alc.n), alcDays: alc.n };
+}
+
+/** Sondage quotidien : envoyé aux parents tant qu'un membre suivi n'a rien de noté aujourd'hui. */
+async function outdoorPoll(now) {
+  const time = outdoorPollTime();
+  if (!time) return;
+  const [h, mi] = time.split(':').map(Number);
+  const late = now.getHours() * 60 + now.getMinutes() - (h * 60 + mi);
+  if (late < 0 || late > 3) return;
+  const d = toKey(now);
+  const missing = outdoorMissing(d);
+  if (!missing.length || !once(`activity|outdoor|${d}`)) return;
+  await notifier.send('outdoor_poll', 'parents', {
+    title: '🌳 Combien de temps dehors aujourd\'hui ?',
+    body: `À noter : ${missing.map((m) => m.name).join(', ')}`,
+    tag: 'activity-outdoor',
+    url: `/#/activite?sondage=${d}`,
+    actions: [{ action: 'out-60', title: missing.length > 1 ? '🌳 1 h pour tous' : '🌳 1 h' }, { action: 'out-none', title: '🏠 Pas sortis' }],
+    activity: { day: d },
+  }, { now });
 }
 
 async function tick(now = new Date()) {
+  await outdoorPoll(now).catch((e) => console.error('[activité] sondage', e.message));
   const d = toKey(now);
   const hm = now.toTimeString().slice(0, 5);
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -486,6 +617,7 @@ async function tick(now = new Date()) {
       const parts = [];
       if (p.steps_on && w.stepDays) parts.push(`👣 ${fmtInt(w.steps)} pas (${fmtInt(w.steps / 7)}/jour)`);
       if (p.sport_on) parts.push(`💪 ${w.sport} séance${w.sport > 1 ? 's' : ''} / ${p.sport_goal_week}`);
+      if (p.outdoor_on && w.outdoor) parts.push(`🌳 ${fmtMin(w.outdoor)} dehors`);
       if (p.alcohol_on && w.alcDays) parts.push(`🍷 ${fmtU(w.units)} unité${w.units >= 2 ? 's' : ''}, ${w.dry} jour${w.dry > 1 ? 's' : ''} sans`);
       if (parts.length) {
         await sendToMember('activity_recap', p.member_id, { title: `📊 Ta semaine, ${p.name}`, body: parts.join('\n'), tag: `activity-recap-${p.member_id}`, url: '/#/activite' }, now);

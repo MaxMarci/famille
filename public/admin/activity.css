@@ -109,3 +109,16 @@
 .act-confetti span { position: absolute; top: -40px; font-size: 1.8rem; animation: act-fall 1.4s ease-in forwards; }
 @keyframes act-fall { to { transform: translateY(110vh) rotate(260deg); opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .act-confetti { display: none; } }
+
+/* temps dehors */
+.out-form h3, .out-poll b { font-size: 1rem; }
+.out-poll section { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; border-left: 4px solid var(--c, var(--line)); background: var(--bg); }
+.out-poll .out-all { border-left-color: transparent; background: var(--bg3); }
+.out-family { display: flex; flex-direction: column; gap: 4px; }
+.out-family button { display: grid; grid-template-columns: 7em 1fr 5em; align-items: center; gap: 8px; min-height: 36px; border: 0; background: none; color: inherit; cursor: pointer; font-size: .88rem; font-weight: 700; padding: 0; text-align: left; }
+.out-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-bar { height: 10px; border-radius: 999px; background: var(--bg3); overflow: hidden; }
+.out-bar i { display: block; height: 100%; border-radius: 999px; background: var(--c); }
+.out-val { text-align: right; font-variant-numeric: tabular-nums; }
+.out-banner { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer; margin-bottom: 12px; color: inherit; border: 2px solid var(--ok); }
+.out-banner .emo { font-size: 1.8rem; }

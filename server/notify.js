@@ -85,6 +85,7 @@ const TYPES = [
   { id: 'cycle_checkin', group: 'cycle', icon: '📝', label: 'Bilan du soir', desc: 'Énergie, moral, sommeil… si le bilan est activé.', def: true, cls: 'scheduled' },
   // --- suivi
   { id: 'activity_remind', group: 'activity', icon: '🏁', label: 'Séance / conso du jour ?', desc: 'Le soir, seulement si rien n\'est noté.', def: true, cls: 'scheduled' },
+  { id: 'outdoor_poll', group: 'activity', icon: '🌳', label: 'Sondage « temps dehors »', desc: 'Chaque jour, pour toute la famille, tant que tout n\'est pas noté. Heure réglable dans Mon suivi → ⚙️.', def: true, cls: 'scheduled' },
   { id: 'activity_goal', group: 'activity', icon: '🎉', label: 'Objectif de pas atteint', def: true, cls: 'info' },
   { id: 'activity_recap', group: 'activity', icon: '📊', label: 'Bilan de la semaine', desc: 'Le dimanche à 20 h.', def: true, cls: 'info' },
 ];
@@ -111,6 +112,7 @@ const SAMPLES = {
   cycle: { title: '🌸 Règles prévues dans 2 jours', body: 'Prévision indicative.' },
   cycle_checkin: { title: '📝 Ton bilan du jour', body: '20 secondes pour suivre tes tendances.' },
   activity_remind: { title: '💪 Séance et conso du jour ?', body: 'Un geste pour noter ta journée.' },
+  outdoor_poll: { title: '🌳 Combien de temps dehors aujourd\'hui ?', body: 'À noter : Eline, Sélène' },
   activity_goal: { title: '🎉 Objectif atteint : 8 214 pas', body: 'Bravo !' },
   activity_recap: { title: '📊 Ta semaine', body: '👣 52 340 pas · 💪 3 séances / 3' },
 };

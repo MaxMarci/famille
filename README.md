@@ -124,7 +124,7 @@ Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ci
     La recherche trouve aussi les collections et les ingrédients secondaires (« burrata », « plateau »).
   - Astuces Thermomix et rappels (« dessaler la morue la veille ») dans les notes des plats, affichées dans la fiche du repas.
   - Réglages : afficher les repas sur l'écran de la maison (« Ce midi / Ce soir / Demain midi ») et/ou dans le planning.
-- **Mon suivi 💪** (menu → *Mon suivi*) : pas, séance de sport du jour et consommation d'alcool, par personne.
+- **Mon suivi 💪** (menu → *Mon suivi*) : pas, séance de sport du jour, temps passé dehors et consommation d'alcool, par personne.
   - **Pas** : anneau de progression vers l'objectif (8 000 par défaut), barres sur 7 ou 30 jours, moyenne et jours à l'objectif.
     **Import automatique** depuis le téléphone (voir « Import automatique des pas ») ou saisie à la main — une saisie à la main n'est jamais écrasée.
     Notification 🎉 quand l'objectif est atteint.
@@ -134,10 +134,15 @@ Mise à jour : `git pull && docker compose up -d --build` (tables créées et Ci
     et calculateur volume + degré ; « 🚫 Rien aujourd'hui » ; total de la semaine, jours sans, repères réglables
     (Santé publique France : 2 verres/jour, 10/semaine, des jours sans). Option **🔒 Visible par moi seul·e** (seule la personne peut l'activer).
     Rien sur l'écran de la maison.
+  - **Temps dehors 🌳** (toute la famille) : « ＋ Ajouter » note une sortie pour **plusieurs personnes à la fois** (durée, lieu facultatif) ;
+    les sorties d'une journée s'additionnent. Objectif quotidien réglable par personne (1 h par défaut).
+  - **Sondage quotidien 🌳** (19 h 30 par défaut, réglable ou désactivable dans ⚙️) : notification aux deux parents tant qu'un membre
+    n'a rien de noté, avec les boutons **🌳 1 h pour tous** et **🏠 Pas sortis** (seulement pour ceux qui manquent). L'ouvrir affiche le
+    questionnaire, une réponse par personne ; un bandeau le rappelle sur la page *Aujourd'hui*.
   - Navigation jour par jour pour rattraper un oubli ; mise à jour en direct entre les téléphones.
   - Rappel du soir (21 h 30 par défaut) **seulement si rien n'est noté**, avec les boutons **✅ Séance faite** et **🚫 Rien bu**
     dans la notification ; bilan de la semaine le dimanche à 20 h. Encart « Mon suivi » sur la page *Aujourd'hui*.
-  - Activé par défaut pour les parents ; activable pour les enfants (pas et sport) dans ⚙️ Réglages du suivi.
+  - Activé par défaut pour les parents ; pour les enfants, seul le temps dehors l'est (pas et sport activables) dans ⚙️ Réglages du suivi.
 - **Notifications 🔔** (menu → *Notifications*, ou ☰ Plus sur téléphone) : chaque parent règle ce qu'il reçoit
   (et peut régler celles de l'autre depuis le sélecteur en haut de la page).
   - **21 types activables un par un**, rangés par thème, avec un bouton 🧪 pour recevoir un exemple et « Tout couper / Tout activer » par thème.
@@ -425,7 +430,7 @@ server/
   budget-report.js    calcul des bilans personnalisables
   xlsx-lite.js        lecture minimale des fichiers .xlsx
   notify.js           centre de notifications : types, réglages par compte, heures calmes, événements entre parents, historique
-  activity.js         suivi pas / sport / alcool : API /api/activity, réception /hook/pas/<jeton>, rappels
+  activity.js         suivi pas / sport / alcool / temps dehors : API /api/activity, réception /hook/pas/<jeton>, rappels
 scripts/
   migrate-sick.js     import de l'ancienne base sick.db
 public/

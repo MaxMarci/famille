@@ -1,5 +1,6 @@
-// 💪 Suivi — pas, séance de sport du jour, consommation d'alcool
+// 💪 Suivi — pas, séance de sport du jour, consommation d'alcool, temps dehors (outdoor.js)
 import { api, state, el, esc, modal, toast, confirmBox, todayKey, addDays, fromKey, mondayOf } from '../core.js';
+import { outdoorCard, openPoll, openAdd, pollBanner, fmtMin, dayTotal } from './outdoor.js';
 
 // Unité = verre standard = 10 g d'alcool pur → volume (ml) × degré × 0,8 / 10
 const DRINKS = [
@@ -41,7 +42,7 @@ function dayLabel(k) {
 
 const prof = (id) => S.data.profiles.find((p) => p.member_id === id);
 const find = (list, id, d) => S.data[list].find((r) => r.member_id === id && r.day === d);
-const anyOn = (p) => p && (p.steps_on || p.sport_on || (p.alcohol_on && !p.alcohol_hidden));
+const anyOn = (p) => p && (p.outdoor_on || p.steps_on || p.sport_on || (p.alcohol_on && !p.alcohol_hidden));
 const alcoholVisible = (p, m) => p.alcohol_on && !p.alcohol_hidden && m.role === 'parent';
 
 async function load() {
@@ -324,6 +325,12 @@ async function settings(m) {
     <label class="row"><input type="checkbox" data-k="sport_on" ${p.sport_on ? 'checked' : ''}> Suivre les séances</label>
     <label class="field">Objectif par semaine<input type="number" min="1" max="7" data-k="sport_goal_week" value="${p.sport_goal_week}"></label>
 
+    <h3>🌳 Temps dehors</h3>
+    <label class="row"><input type="checkbox" data-k="outdoor_on" ${p.outdoor_on ? 'checked' : ''}> Suivre le temps passé dehors</label>
+    <label class="field">Objectif par jour (minutes)<input type="number" min="10" max="720" step="5" data-k="outdoor_goal" value="${p.outdoor_goal}"></label>
+    <label class="field">Heure du sondage quotidien, pour toute la famille (vide = pas de sondage)
+      <input type="time" data-k="outdoor_poll_time" value="${S.data.outdoor_poll_time || ''}"></label>
+
     ${adult ? `<h3>🍷 Alcool</h3>
     ${p.alcohol_hidden ? '<p class="muted small">🔒 Suivi privé : seul·e ' + esc(m.name) + ' peut le voir et le régler.</p>' : `
     <label class="row"><input type="checkbox" data-k="alcohol_on" ${p.alcohol_on ? 'checked' : ''}> Suivre la consommation</label>
@@ -399,7 +406,7 @@ function draw() {
 
   view.innerHTML = `
     <div class="page-head">
-      <div><h1>💪 Suivi</h1><div class="muted small">Pas, sport et alcool</div></div>
+      <div><h1>💪 Suivi</h1><div class="muted small">Pas, sport, temps dehors et alcool</div></div>
       <div class="actions"><button class="btn" data-settings>⚙️ Réglages</button></div>
     </div>
     <div class="chips chips-scroll act-members" style="margin-bottom:12px">${state.members.map((x) => {
@@ -422,6 +429,7 @@ function draw() {
     const p = prof(m.id);
     if (p.steps_on) cards.appendChild(stepsCard(m, p));
     if (p.sport_on) cards.appendChild(sportCard(m, p));
+    if (p.outdoor_on) cards.appendChild(outdoorCard(m, p, { S, ring, bars, rangeDays, weekDays, bindBars, draw, dayLabel }));
     if (alcoholVisible(p, m)) cards.appendChild(alcoholCard(m, p));
     if (!cards.children.length) cards.innerHTML = `<div class="empty card"><span class="big">${esc(m.avatar)}</span>Aucun suivi activé pour ${esc(m.name)}.</div>`;
   }
@@ -446,8 +454,11 @@ export default async function activity(view) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   if (q.get('m')) S.member = Number(q.get('m'));
   if (q.get('day')) S.day = q.get('day');
+  const poll = /^\d{4}-\d{2}-\d{2}$/.test(q.get('sondage') || '') ? q.get('sondage') : null;
+  if (poll) { S.day = poll; history.replaceState(null, '', '#/activite'); } // ouvert depuis la notification
   await load();
   draw();
+  if (poll) openPoll(S.data, S.day).then((d) => { if (d) { S.data = d; draw(); } });
   // temps réel : la saisie de l'autre téléphone ou l'import automatique rafraîchit la page
   let es = null;
   try {
@@ -466,19 +477,25 @@ export default async function activity(view) {
 export async function todayWidget(container) {
   let data;
   try { data = await api('GET', '/activity/state?days=7'); } catch { return; }
+  container.innerHTML = '';
+  const banner = pollBanner(data, () => todayWidget(container));
   const me = state.memberMap.get(data.me);
   const p = me && data.profiles.find((x) => x.member_id === me.id);
-  if (!p || !(p.steps_on || p.sport_on || p.alcohol_on)) { container.innerHTML = ''; return; }
+  if (!p || !(p.steps_on || p.sport_on || p.alcohol_on || p.outdoor_on)) { if (banner) container.appendChild(banner); return; }
   const t = data.today;
   const steps = data.steps.find((r) => r.member_id === me.id && r.day === t);
   const sport = data.sport.find((r) => r.member_id === me.id && r.day === t);
   const alc = data.alcohol.find((r) => r.member_id === me.id && r.day === t);
+  const out = dayTotal(data, me.id, t);
   container.innerHTML = `<div class="act-strip card">
     <a href="#/activite" class="act-strip-title"><b>💪 <span class="wide">Mon suivi</span></b></a>
     ${p.steps_on ? `<a href="#/activite" class="act-pill ${steps && steps.steps >= p.steps_goal ? 'ok' : ''}">👣 ${fmtInt(steps ? steps.steps : 0)}<span class="muted wide"> / ${fmtInt(p.steps_goal)}</span></a>` : ''}
     ${p.sport_on ? `<button class="act-pill ${sport ? 'ok' : ''}" data-sport>${sport ? '✅ Séance faite' : '🏁 <span class="wide">Valider ma séance</span><span class="narrow">Ma séance</span>'}</button>` : ''}
+    ${p.outdoor_on ? `<button class="act-pill ${out >= p.outdoor_goal ? 'ok' : ''}" data-out aria-label="Ajouter du temps dehors">🌳 ${out == null ? '–' : fmtMin(out)} ＋</button>` : ''}
     ${p.alcohol_on && me.role === 'parent' ? `<span class="act-pill alc"><button data-alc="-1" ${!alc || !alc.units ? 'disabled' : ''}>−</button>🍷 ${alc ? fmtU(alc.units) : '–'}<button data-alc="1">＋</button></span>` : ''}
   </div>`;
+  if (banner) container.prepend(banner);
+  container.querySelector('[data-out]')?.addEventListener('click', async () => { if (await openAdd(data, t, [me.id])) todayWidget(container); });
   container.querySelector('[data-sport]')?.addEventListener('click', async () => {
     if (sport) { location.hash = '#/activite'; return; }
     await api('PUT', '/activity/sport', { member_id: me.id, day: t, done: true });

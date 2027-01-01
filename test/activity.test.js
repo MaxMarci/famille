@@ -89,3 +89,61 @@ test('suivi alcool privé : masqué pour l\'autre parent', () => {
   const self = act.stateFor({ email: 'papa@x', member_id: papa });
   assert.ok(self.alcohol.some((a) => a.member_id === papa));
 });
+
+// ---------------------------------------------------------------- temps dehors (par l'API)
+const express = require('express');
+const app = express().use(express.json(), (req, res, next) => { req.user = { email: 'papa@x', member_id: papa }; next(); }, act.router);
+let base; let server;
+test.before(() => new Promise((r) => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; r(); }); }));
+test.after(() => server.close());
+const call = async (method, url, body) => {
+  const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  return { status: r.status, data: await r.json() };
+};
+const outside = (data, id, d) => data.outdoor.filter((x) => x.member_id === id && x.day === d).map((x) => x.minutes);
+
+test('dehors : une sortie pour plusieurs membres, durées additionnées, « pas sorti » remplacé', async () => {
+  const d = addDays(today, -3);
+  await call('POST', '/outdoor', { member_ids: [papa], day: d, minutes: 0 });
+  await call('POST', '/outdoor', { member_ids: [papa, kid], day: d, minutes: 45, kind: 'parc' });
+  let { data } = await call('POST', '/outdoor', { member_ids: [kid], day: d, minutes: 30 });
+  assert.deepEqual(outside(data, papa, d), [45]);
+  assert.deepEqual(outside(data, kid, d), [45, 30]);
+  const row = data.outdoor.find((x) => x.member_id === papa && x.day === d);
+  ({ data } = await call('DELETE', `/outdoor/${row.id}?all=1`));
+  assert.deepEqual(outside(data, papa, d), []); assert.deepEqual(outside(data, kid, d), [30]);
+});
+
+test('dehors : saisies invalides refusées, sans enregistrement partiel', async () => {
+  const d = addDays(today, -4);
+  assert.equal((await call('POST', '/outdoor', { member_ids: [], day: d, minutes: 30 })).status, 400);
+  assert.equal((await call('POST', '/outdoor', { member_ids: [papa], day: d })).status, 400);
+  await call('POST', '/outdoor', { member_ids: [kid], day: d, minutes: 1400 });
+  assert.equal((await call('POST', '/outdoor', { member_ids: [papa, kid], day: d, minutes: 60 })).status, 400);
+  assert.deepEqual(outside(act.stateFor({ member_id: papa }), papa, d), []);
+});
+
+test('dehors : le sondage n\'écrase pas une réponse déjà donnée', async () => {
+  const d = addDays(today, -5);
+  await call('POST', '/outdoor', { member_ids: [kid], day: d, minutes: 45 });
+  const { data } = await call('PUT', '/outdoor/poll', { day: d, answers: [{ member_id: papa, minutes: 0 }, { member_id: kid, minutes: 120 }] });
+  assert.deepEqual(outside(data, papa, d), [0]); assert.deepEqual(outside(data, kid, d), [45]);
+  assert.equal(data.skipped.length, 1);
+});
+
+test('dehors : sondage quotidien une fois, seulement s\'il manque une réponse, bouton « 1 h pour tous »', async () => {
+  sent.length = 0;
+  const at = (offset) => { const x = new Date(); x.setDate(x.getDate() + offset); x.setHours(18, 1, 0, 0); return x; };
+  await call('PUT', `/profiles/${papa}`, { outdoor_poll_time: '18:00' });
+  await call('POST', '/outdoor', { member_ids: [kid], day: today, minutes: 20 });
+  await act.tick(at(0)); await act.tick(at(0));
+  const polls = () => sent.filter((s) => s.tag === 'activity-outdoor');
+  assert.equal(polls().length, 1); assert.equal(polls()[0].actions.length, 2);
+  await call('POST', '/quick', { action: 'out-60', ...polls()[0].activity });
+  const s = act.stateFor({ member_id: papa });
+  assert.deepEqual(outside(s, papa, today), [60]); assert.deepEqual(outside(s, kid, today), [20]);
+  await call('PUT', '/outdoor/poll', { day: addDays(today, -1), answers: s.profiles.map((p) => ({ member_id: p.member_id, minutes: 30 })) });
+  await act.tick(at(-1)); assert.equal(polls().length, 1);
+  await call('PUT', `/profiles/${papa}`, { outdoor_poll_time: '' });
+  assert.equal(act.stateFor({ member_id: papa }).outdoor_poll_time, null);
+});
